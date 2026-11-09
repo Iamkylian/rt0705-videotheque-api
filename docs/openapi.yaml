@@ -1,0 +1,1120 @@
+openapi: 3.1.0
+info:
+  title: RT0705 Vidéothèque — API REST multi-utilisateur
+  version: 2.0.0
+  description: Catalogue partagé, comptes admin/user, suivi personnel et sessions opaques. Conception, pas encore
+    implémenté.
+servers:
+- url: http://10.11.14.76:5000
+  description: Exemple VM backend (accès filtré au frontend, HTTP limité au labo VPN)
+security:
+- bearerAuth: []
+tags:
+- name: Authentification
+- name: Films
+- name: Supports
+- name: Suivi
+- name: Comptes
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Jeton opaque de session retourné uniquement au login ; jamais un JWT.
+  schemas:
+    Film:
+      type: object
+      required:
+      - id
+      - titre
+      - annee
+      - supports
+      - cree_le
+      - modifie_le
+      - mon_suivi
+      properties:
+        titre:
+          type: string
+          minLength: 1
+          maxLength: 200
+        realisateur:
+          type:
+          - string
+          - 'null'
+          minLength: 1
+          maxLength: 120
+        annee:
+          type: integer
+          minimum: 1888
+          maximum: 3000
+          description: 'Limite métier supplémentaire : année actuelle UTC + 2'
+        genres:
+          type: array
+          maxItems: 8
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+            maxLength: 40
+        duree_minutes:
+          type:
+          - integer
+          - 'null'
+          minimum: 1
+          maximum: 600
+        synopsis:
+          type:
+          - string
+          - 'null'
+          maxLength: 2000
+        affiche_url:
+          type:
+          - string
+          - 'null'
+          maxLength: 2048
+          pattern: ^https://
+        id: &id012
+          type: string
+          pattern: ^[0-9a-fA-F]{24}$
+        supports:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/Support'
+        cree_le:
+          type: string
+          format: date-time
+        modifie_le:
+          type: string
+          format: date-time
+        mon_suivi:
+          $ref: '#/components/schemas/Suivi'
+    FilmCreate:
+      type: object
+      additionalProperties: false
+      required:
+      - titre
+      - annee
+      - supports
+      properties:
+        titre: &id001
+          type: string
+          minLength: 1
+          maxLength: 200
+        realisateur: &id002
+          type:
+          - string
+          - 'null'
+          minLength: 1
+          maxLength: 120
+        annee: &id003
+          type: integer
+          minimum: 1888
+          maximum: 3000
+          description: 'Limite métier supplémentaire : année actuelle UTC + 2'
+        genres: &id004
+          type: array
+          maxItems: 8
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+            maxLength: 40
+        duree_minutes: &id005
+          type:
+          - integer
+          - 'null'
+          minimum: 1
+          maximum: 600
+        synopsis: &id006
+          type:
+          - string
+          - 'null'
+          maxLength: 2000
+        affiche_url: &id007
+          type:
+          - string
+          - 'null'
+          maxLength: 2048
+          pattern: ^https://
+        supports:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/SupportCreate'
+    FilmPatch:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        titre: *id001
+        realisateur: *id002
+        annee: *id003
+        genres: *id004
+        duree_minutes: *id005
+        synopsis: *id006
+        affiche_url: *id007
+    Support:
+      type: object
+      required:
+      - id
+      - type
+      - format
+      - emplacement
+      properties:
+        id:
+          type: string
+          format: uuid
+        type: &id008
+          type: string
+          enum:
+          - physique
+          - numerique
+        format: &id009
+          type: string
+        emplacement: &id010
+          type: string
+          minLength: 1
+          maxLength: 255
+    SupportCreate:
+      type: object
+      additionalProperties: false
+      required:
+      - type
+      - format
+      - emplacement
+      properties: &id011
+        type: *id008
+        format: *id009
+        emplacement: *id010
+      allOf:
+      - if:
+          properties:
+            type:
+              const: physique
+          required:
+          - type
+        then:
+          properties:
+            format:
+              enum:
+              - DVD
+              - Blu-ray
+              - Blu-ray 4K
+              - VHS
+              - Autre
+      - if:
+          properties:
+            type:
+              const: numerique
+          required:
+          - type
+        then:
+          properties:
+            format:
+              enum:
+              - MP4
+              - MKV
+              - AVI
+              - Autre
+    SupportPatch:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties: *id011
+    Suivi:
+      type: object
+      required:
+      - vu
+      - note
+      properties:
+        vu:
+          type: boolean
+        note:
+          type:
+          - integer
+          - 'null'
+          minimum: 1
+          maximum: 5
+    SuiviPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        vu:
+          type: boolean
+        note:
+          type:
+          - integer
+          - 'null'
+          minimum: 1
+          maximum: 5
+      description: 'Après fusion avec le suivi courant : note non nulle exige vu=true ; vu=false vide la note.'
+    Utilisateur:
+      type: object
+      required:
+      - id
+      - email
+      - nom_affiche
+      - role
+      - actif
+      properties:
+        id: *id012
+        email:
+          type: string
+          format: email
+        nom_affiche: &id013
+          type: string
+        role:
+          type: string
+          enum:
+          - admin
+          - user
+        actif:
+          type: boolean
+    UtilisateurCreate:
+      type: object
+      additionalProperties: false
+      required:
+      - email
+      - nom_affiche
+      - mot_de_passe
+      properties:
+        email:
+          type: string
+          format: email
+        nom_affiche:
+          type: string
+          minLength: 1
+          maxLength: 80
+        mot_de_passe:
+          type: string
+          minLength: 12
+          writeOnly: true
+    UtilisateurPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        nom_affiche:
+          type: string
+          minLength: 1
+          maxLength: 80
+        actif:
+          type: boolean
+    Login:
+      type: object
+      required:
+      - email
+      - mot_de_passe
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+        mot_de_passe:
+          type: string
+          writeOnly: true
+    LoginResult:
+      type: object
+      required:
+      - access_token
+      - token_type
+      - expire_le
+      - utilisateur
+      properties:
+        access_token: *id013
+        token_type:
+          type: string
+          const: Bearer
+        expire_le:
+          type: string
+          format: date-time
+        utilisateur:
+          $ref: '#/components/schemas/Utilisateur'
+    Erreur:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          - message
+          - details
+          properties:
+            code: *id013
+            message: *id013
+            details:
+              type: array
+              items:
+                type: object
+    ListeFilms:
+      type: object
+      required:
+      - items
+      - pagination
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Film'
+        pagination:
+          type: object
+          required:
+          - page
+          - limit
+          - total
+          - pages
+          properties:
+            page:
+              type: integer
+              minimum: 0
+            limit:
+              type: integer
+              minimum: 0
+            total:
+              type: integer
+              minimum: 0
+            pages:
+              type: integer
+              minimum: 0
+    ListeUtilisateurs:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Utilisateur'
+paths:
+  /api/v1/auth/login:
+    post:
+      summary: Se connecter avec email et mot de passe
+      x-required-role: anonymous
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResult'
+        '400':
+          description: Paramètres invalides
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '401':
+          description: Non authentifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '422':
+          description: Validation échouée
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '503':
+          description: Indisponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Login'
+      security: []
+  /api/v1/auth/me:
+    get:
+      summary: Lire le profil du compte connecté
+      x-required-role: authenticated
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Utilisateur'
+        '401':
+          description: Non authentifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+  /api/v1/auth/logout:
+    post:
+      summary: Révoquer la session courante
+      x-required-role: authenticated
+      responses:
+        '204':
+          description: Sans contenu
+        '401':
+          description: Non authentifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+  /api/v1/films:
+    get:
+      summary: Lister les films avec suivi personnel et filtres
+      x-required-role: authenticated
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListeFilms'
+        '400':
+          description: Paramètres invalides
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '401':
+          description: Non authentifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '503':
+          description: Indisponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+      parameters:
+      - name: q
+        in: query
+        schema:
+          type: string
+          maxLength: 100
+      - name: genre
+        in: query
+        schema: *id013
+      - name: annee_min
+        in: query
+        schema:
+          type: integer
+      - name: annee_max
+        in: query
+        schema:
+          type: integer
+      - name: type_support
+        in: query
+        schema:
+          type: string
+          enum:
+          - physique
+          - numerique
+      - name: vu
+        in: query
+        schema:
+          type: boolean
+      - name: sort
+        in: query
+        schema:
+          type: string
+          enum:
+          - titre_asc
+          - titre_desc
+          - annee_asc
+          - annee_desc
+          - cree_le_desc
+          default: cree_le_desc
+      - name: page
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+    post:
+      summary: Créer un film dans le catalogue partagé
+      x-required-role: admin
+      responses:
+        '201':
+          description: Créé
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Film'
+          headers:
+            Location:
+              description: URL de la ressource créée
+              schema: *id013
+        '401':
+          description: Non authentifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '403':
+          description: Accès interdit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '415':
+          description: Content-Type non conforme
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '422':
+          description: Validation échouée
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '503':
+          description: Indisponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FilmCreate'
+      description: Rôle admin obligatoire ; un user authentifié reçoit 403.
+  /api/v1/films/{film_id}:
+    get:
+      summary: Voir un film et mon suivi
+      x-required-role: authenticated
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Film'
+        '400':
+          description: Paramètres invalides
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '401':
+          description: Non authentifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '404':
+          description: Non trouvé
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+      parameters:
+      - &id014
+        name: film_id
+        in: path
+        required: true
+        schema: *id012
+    patch:
+      summary: Modifier les métadonnées d’un film
+      x-required-role: admin
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Film'
+        '400':
+          description: Paramètres invalides
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '401':
+          description: Non authentifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '403':
+          description: Accès interdit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '404':
+          description: Non trouvé
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '422':
+          description: Validation échouée
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FilmPatch'
+      parameters:
+      - *id014
+      description: Rôle admin obligatoire ; un user authentifié reçoit 403.
+    delete:
+      summary: Supprimer un film et les suivis associés
+      x-required-role: admin
+      responses:
+        '204':
+          description: Sans contenu
+        '400':
+          description: Paramètres invalides
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '401':
+          description: Non authentifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '403':
+          description: Accès interdit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '404':
+          description: Non trouvé
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '503':
+          description: Indisponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+      parameters:
+      - *id014
+      description: Rôle admin obligatoire ; un user authentifié reçoit 403.
+  /api/v1/films/{film_id}/supports:
+    post:
+      summary: Ajouter un support
+      x-required-role: admin
+      responses:
+        '201':
+          description: Créé
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Support'
+          headers:
+            Location:
+              description: URL du support créé
+              schema: *id013
+        '400':
+          description: Paramètres invalides
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '401':
+          description: Non authentifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '403':
+          description: Accès interdit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '404':
+          description: Non trouvé
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '422':
+          description: Validation échouée
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SupportCreate'
+      parameters:
+      - *id014
+      description: Rôle admin obligatoire ; un user authentifié reçoit 403.
+  /api/v1/films/{film_id}/supports/{support_id}:
+    get:
+      summary: Consulter un support
+      x-required-role: authenticated
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Support'
+        '400':
+          description: Paramètres invalides
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '401':
+          description: Non authentifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '404':
+          description: Non trouvé
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+      parameters:
+      - *id014
+      - &id015
+        name: support_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    patch:
+      summary: Modifier un support
+      x-required-role: admin
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Support'
+        '400':
+          description: Paramètres invalides
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '401':
+          description: Non authentifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '403':
+          description: Accès interdit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '404':
+          description: Non trouvé
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '422':
+          description: Validation échouée
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SupportPatch'
+      parameters:
+      - *id014
+      - *id015
+      description: Rôle admin obligatoire ; un user authentifié reçoit 403.
+    delete:
+      summary: Retirer un support
+      x-required-role: admin
+      responses:
+        '204':
+          description: Sans contenu
+        '400':
+          description: Paramètres invalides
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '401':
+          description: Non authentifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '403':
+          description: Accès interdit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '404':
+          description: Non trouvé
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '409':
+          description: Conflit métier
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+      parameters:
+      - *id014
+      - *id015
+      description: Rôle admin obligatoire ; un user authentifié reçoit 403.
+  /api/v1/films/{film_id}/mon-suivi:
+    get:
+      summary: Consulter mon suivi personnel
+      x-required-role: authenticated
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Suivi'
+        '400':
+          description: Paramètres invalides
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '401':
+          description: Non authentifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '404':
+          description: Non trouvé
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+      parameters:
+      - *id014
+    patch:
+      summary: Modifier mon suivi personnel
+      x-required-role: authenticated
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Suivi'
+        '400':
+          description: Paramètres invalides
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '401':
+          description: Non authentifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '404':
+          description: Non trouvé
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '422':
+          description: Validation échouée
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SuiviPatch'
+      parameters:
+      - *id014
+  /api/v1/admin/utilisateurs:
+    get:
+      summary: Lister les comptes sans données sensibles
+      x-required-role: admin
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListeUtilisateurs'
+        '401':
+          description: Non authentifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '403':
+          description: Accès interdit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+      description: Rôle admin obligatoire ; un user authentifié reçoit 403.
+    post:
+      summary: Créer un compte rôle user
+      x-required-role: admin
+      responses:
+        '201':
+          description: Créé
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Utilisateur'
+          headers:
+            Location:
+              description: URL du compte créé
+              schema: *id013
+        '401':
+          description: Non authentifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '403':
+          description: Accès interdit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '409':
+          description: Conflit métier
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '422':
+          description: Validation échouée
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UtilisateurCreate'
+      description: Rôle admin obligatoire ; un user authentifié reçoit 403.
+  /api/v1/admin/utilisateurs/{user_id}:
+    patch:
+      summary: Modifier le nom ou désactiver un compte user
+      x-required-role: admin
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Utilisateur'
+        '400':
+          description: Paramètres invalides
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '401':
+          description: Non authentifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '403':
+          description: Accès interdit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '404':
+          description: Non trouvé
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '422':
+          description: Validation échouée
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UtilisateurPatch'
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema: *id012
+      description: Rôle admin obligatoire ; un user authentifié reçoit 403.
+  /health:
+    get:
+      summary: Vérifier le fonctionnement API + MongoDB
+      x-required-role: anonymous
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  database:
+                    type: string
+        '503':
+          description: Indisponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+      security: []

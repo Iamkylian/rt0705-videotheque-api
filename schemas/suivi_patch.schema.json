@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SuiviPatch",
+  "type": "object",
+  "additionalProperties": false,
+  "minProperties": 1,
+  "properties": {
+    "vu": {
+      "type": "boolean"
+    },
+    "note": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1,
+      "maximum": 5
+    }
+  },
+  "description": "Après fusion avec le suivi courant : note non nulle exige vu=true ; vu=false vide la note."
+}

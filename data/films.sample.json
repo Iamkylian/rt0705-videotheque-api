@@ -1,0 +1,64 @@
+[
+  {
+    "titre": "Inception",
+    "realisateur": "Christopher Nolan",
+    "annee": 2010,
+    "genres": [
+      "Science-fiction",
+      "Thriller"
+    ],
+    "duree_minutes": 148,
+    "synopsis": "Un spécialiste infiltre les rêves.",
+    "affiche_url": null,
+    "supports": [
+      {
+        "type": "physique",
+        "format": "Blu-ray",
+        "emplacement": "Étagère A2"
+      },
+      {
+        "type": "numerique",
+        "format": "MKV",
+        "emplacement": "NAS/Films/Inception.mkv"
+      }
+    ]
+  },
+  {
+    "titre": "Interstellar",
+    "realisateur": "Christopher Nolan",
+    "annee": 2014,
+    "genres": [
+      "Science-fiction",
+      "Drame"
+    ],
+    "duree_minutes": 169,
+    "synopsis": "Une expédition spatiale recherche une nouvelle planète habitable.",
+    "affiche_url": null,
+    "supports": [
+      {
+        "type": "physique",
+        "format": "DVD",
+        "emplacement": "Bibliothèque salon"
+      }
+    ]
+  },
+  {
+    "titre": "Le Voyage de Chihiro",
+    "realisateur": "Hayao Miyazaki",
+    "annee": 2001,
+    "genres": [
+      "Animation",
+      "Fantastique"
+    ],
+    "duree_minutes": 125,
+    "synopsis": "Une jeune fille découvre un monde mystérieux.",
+    "affiche_url": null,
+    "supports": [
+      {
+        "type": "numerique",
+        "format": "MP4",
+        "emplacement": "NAS/Animation/Chihiro.mp4"
+      }
+    ]
+  }
+]
