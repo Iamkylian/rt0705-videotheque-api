@@ -1,0 +1,56 @@
+"""Public JSON serializers (never expose secrets)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+
+def to_iso8601(value: datetime) -> str:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def serialize_utilisateur(doc: dict) -> dict:
+    return {
+        "id": str(doc["_id"]),
+        "email": doc["email"],
+        "nom_affiche": doc["nom_affiche"],
+        "role": doc["role"],
+        "actif": bool(doc.get("actif", True)),
+    }
+
+
+def serialize_support(doc: dict) -> dict:
+    return {
+        "id": doc["id"],
+        "type": doc["type"],
+        "format": doc["format"],
+        "emplacement": doc["emplacement"],
+    }
+
+
+def serialize_suivi(doc: dict | None) -> dict:
+    if not doc:
+        return {"vu": False, "note": None}
+    return {
+        "vu": bool(doc.get("vu", False)),
+        "note": doc.get("note"),
+    }
+
+
+def serialize_film(doc: dict, mon_suivi: dict | None = None) -> dict:
+    return {
+        "id": str(doc["_id"]),
+        "titre": doc["titre"],
+        "realisateur": doc.get("realisateur"),
+        "annee": doc["annee"],
+        "genres": list(doc.get("genres") or []),
+        "duree_minutes": doc.get("duree_minutes"),
+        "synopsis": doc.get("synopsis"),
+        "affiche_url": doc.get("affiche_url"),
+        "supports": [serialize_support(s) for s in (doc.get("supports") or [])],
+        "cree_le": to_iso8601(doc["cree_le"]),
+        "modifie_le": to_iso8601(doc["modifie_le"]),
+        "mon_suivi": serialize_suivi(mon_suivi),
+    }

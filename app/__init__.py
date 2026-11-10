@@ -7,10 +7,15 @@ from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 
 from app.config import Config
+from app.db import ensure_indexes
+from app.routes.admin_users import bp as admin_users_bp
+from app.routes.auth import bp as auth_bp
+from app.routes.films import bp as films_bp
 
 
 def create_app(config: type[Config] | None = None) -> Flask:
     app = Flask(__name__)
+    app.url_map.strict_slashes = False
     app.config.from_object(config or Config)
 
     client = MongoClient(
@@ -19,6 +24,11 @@ def create_app(config: type[Config] | None = None) -> Flask:
     )
     app.extensions["mongo_client"] = client
     app.extensions["db"] = client[app.config["MONGO_DB_NAME"]]
+
+    ensure_indexes(app.extensions["db"])
+    app.register_blueprint(auth_bp)
+    app.register_blueprint(films_bp)
+    app.register_blueprint(admin_users_bp)
 
     @app.get("/health")
     def health():
@@ -43,7 +53,7 @@ def create_app(config: type[Config] | None = None) -> Flask:
             {
                 "name": "RT0705 Videotheque API",
                 "version": "v1",
-                "status": "bootstrap",
+                "status": "api-core-ready",
             }
         )
 
