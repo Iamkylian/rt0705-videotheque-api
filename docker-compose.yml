@@ -49,6 +49,11 @@ services:
     volumes:
       # TP requirement: Flask code shared with the host for live edits.
       - ./app:/app/app
+      # Tests run inside the container via: docker compose exec api pytest -q
+      - ./tests:/app/tests:ro
+    working_dir: /app
+    environment:
+      PYTHONPATH: /app
     depends_on:
       mongodb:
         condition: service_healthy

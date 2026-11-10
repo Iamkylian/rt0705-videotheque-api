@@ -339,11 +339,14 @@ def validate_suivi_patch(payload: dict, current: dict | None) -> tuple[dict | No
         else:
             base["note"] = note
 
-    # Business rules after merge (M08).
-    if base["vu"] is False:
-        base["note"] = None
-    elif base["note"] is not None and base["vu"] is not True:
-        details.append({"field": "note", "issue": "requires_vu_true"})
+    # Business rules after merge (M08):
+    # - a non-null note requires vu=true
+    # - setting vu=false clears the note automatically
+    if not base["vu"]:
+        if "note" in payload and payload.get("note") is not None:
+            details.append({"field": "note", "issue": "requires_vu_true"})
+        else:
+            base["note"] = None
 
     if details:
         return None, details

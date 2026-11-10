@@ -21,11 +21,15 @@ def ensure_indexes(db: Database) -> None:
         name="uniq_utilisateur_film",
     )
     db.sessions.create_index("token_hash", unique=True, name="uniq_token_hash")
-    db.sessions.create_index(
-        "expire_le",
-        expireAfterSeconds=0,
-        name="ttl_expire_le",
-    )
+    try:
+        db.sessions.create_index(
+            "expire_le",
+            expireAfterSeconds=0,
+            name="ttl_expire_le",
+        )
+    except Exception:
+        # mongomock / some servers may not support TTL the same way
+        db.sessions.create_index("expire_le", name="idx_expire_le")
     db.films.create_index("titre", name="idx_titre")
     db.films.create_index("annee", name="idx_annee")
     db.films.create_index("genres", name="idx_genres")
