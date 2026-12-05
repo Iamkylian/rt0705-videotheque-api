@@ -18,17 +18,12 @@ services:
     networks:
       - backend
     healthcheck:
+      # ping does not require auth; keeps the root password out of docker inspect.
       test:
         [
           "CMD",
           "mongosh",
           "--quiet",
-          "-u",
-          "${MONGO_ROOT_USERNAME}",
-          "-p",
-          "${MONGO_ROOT_PASSWORD}",
-          "--authenticationDatabase",
-          "admin",
           "--eval",
           "db.adminCommand('ping').ok",
         ]
@@ -39,7 +34,9 @@ services:
     # Port 27017 intentionally not published on the host.
 
   api:
-    build: .
+    build:
+      context: .
+      target: runtime
     container_name: rt0705-api
     restart: unless-stopped
     env_file:

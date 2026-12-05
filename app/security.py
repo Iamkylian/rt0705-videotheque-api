@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerifyMismatchError
@@ -34,9 +34,9 @@ def hash_token(token: str) -> str:
 
 
 def session_expiry(now: datetime | None = None) -> datetime:
-    base = now or datetime.now(timezone.utc)
+    base = now or datetime.now(UTC)
     return base + SESSION_TTL
 
 
 def utc_now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)

@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 
 def to_iso8601(value: datetime) -> str:
     if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        value = value.replace(tzinfo=UTC)
+    return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def serialize_utilisateur(doc: dict) -> dict:
@@ -49,6 +49,9 @@ def serialize_film(doc: dict, mon_suivi: dict | None = None) -> dict:
         "duree_minutes": doc.get("duree_minutes"),
         "synopsis": doc.get("synopsis"),
         "affiche_url": doc.get("affiche_url"),
+        "tmdb_id": doc.get("tmdb_id"),
+        "backdrop_url": doc.get("backdrop_url"),
+        "bande_annonce_youtube": doc.get("bande_annonce_youtube"),
         "supports": [serialize_support(s) for s in (doc.get("supports") or [])],
         "cree_le": to_iso8601(doc["cree_le"]),
         "modifie_le": to_iso8601(doc["modifie_le"]),

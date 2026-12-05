@@ -9,6 +9,7 @@ from app.db import get_db
 from app.errors import error_response
 from app.security import (
     generate_access_token,
+    hash_password,
     hash_token,
     session_expiry,
     utc_now,
@@ -17,6 +18,9 @@ from app.security import (
 from app.serializers import serialize_utilisateur, to_iso8601
 
 bp = Blueprint("auth", __name__, url_prefix="/api/v1/auth")
+
+# Computed once at import so missing/inactive logins still pay Argon2 (D23).
+_DUMMY_PASSWORD_HASH = hash_password("timing-dummy-not-a-real-password")
 
 
 def _invalid_credentials():
@@ -69,8 +73,10 @@ def login():
     db = get_db()
     user = db.utilisateurs.find_one({"email": email_norm})
 
-    # Uniform failure path (A12): missing user, bad password, inactive account.
+    # Uniform failure path (A12 / D23): always run Argon2 so response timing
+    # cannot distinguish missing user, bad password, or inactive account.
     if user is None or not user.get("actif", False):
+        verify_password(_DUMMY_PASSWORD_HASH, password)
         return _invalid_credentials()
     if not verify_password(user["password_hash"], password):
         return _invalid_credentials()

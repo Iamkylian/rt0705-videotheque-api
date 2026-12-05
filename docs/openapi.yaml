@@ -15,6 +15,9 @@ tags:
 - name: Supports
 - name: Suivi
 - name: Comptes
+- name: Administration
+- name: Espace personnel
+- name: TMDB
 components:
   securitySchemes:
     bearerAuth:
@@ -73,6 +76,24 @@ components:
           - 'null'
           maxLength: 2048
           pattern: ^https://
+        tmdb_id: &tmdbIdField
+          type:
+          - integer
+          - 'null'
+          minimum: 1
+          description: Identifiant TMDB du film (facultatif)
+        backdrop_url: &backdropUrlField
+          type:
+          - string
+          - 'null'
+          maxLength: 2048
+          pattern: ^https://
+        bande_annonce_youtube: &bandeAnnonceField
+          type:
+          - string
+          - 'null'
+          pattern: ^[A-Za-z0-9_-]{11}$
+          description: Clé vidéo YouTube (11 caractères), pas une URL
         id: &id012
           type: string
           pattern: ^[0-9a-fA-F]{24}$
@@ -137,6 +158,9 @@ components:
           - 'null'
           maxLength: 2048
           pattern: ^https://
+        tmdb_id: *tmdbIdField
+        backdrop_url: *backdropUrlField
+        bande_annonce_youtube: *bandeAnnonceField
         supports:
           type: array
           minItems: 1
@@ -155,6 +179,211 @@ components:
         duree_minutes: *id005
         synopsis: *id006
         affiche_url: *id007
+        tmdb_id: *tmdbIdField
+        backdrop_url: *backdropUrlField
+        bande_annonce_youtube: *bandeAnnonceField
+    TmdbSearchItem:
+      type: object
+      required:
+      - tmdb_id
+      - titre
+      - annee
+      - affiche
+      properties:
+        tmdb_id:
+          type: integer
+          minimum: 1
+        titre:
+          type: string
+        annee:
+          type:
+          - integer
+          - 'null'
+        affiche:
+          type:
+          - string
+          - 'null'
+          description: URL https image.tmdb.org ou null
+    TmdbFilmPrefill:
+      type: object
+      required:
+      - tmdb_id
+      - titre
+      - annee
+      - realisateur
+      - genres
+      - duree_minutes
+      - synopsis
+      - affiche_url
+      - backdrop_url
+      - bande_annonce_youtube
+      properties:
+        tmdb_id:
+          type: integer
+          minimum: 1
+        titre:
+          type: string
+        annee:
+          type:
+          - integer
+          - 'null'
+        realisateur:
+          type:
+          - string
+          - 'null'
+        genres:
+          type: array
+          items:
+            type: string
+        duree_minutes:
+          type:
+          - integer
+          - 'null'
+        synopsis:
+          type:
+          - string
+          - 'null'
+        affiche_url:
+          type:
+          - string
+          - 'null'
+        backdrop_url:
+          type:
+          - string
+          - 'null'
+        bande_annonce_youtube:
+          type:
+          - string
+          - 'null'
+          pattern: ^[A-Za-z0-9_-]{11}$
+    MoiSuiviItem:
+      type: object
+      required:
+      - film_id
+      - titre
+      - annee
+      - affiche_url
+      - vu
+      - note
+      properties:
+        film_id: *id012
+        titre:
+          type: string
+        annee:
+          type: integer
+        affiche_url:
+          type:
+          - string
+          - 'null'
+        vu:
+          type: boolean
+        note:
+          type:
+          - integer
+          - 'null'
+          minimum: 1
+          maximum: 5
+    MoiStatistiques:
+      type: object
+      required:
+      - films_vus
+      - note_moyenne
+      - genre_le_plus_vu
+      properties:
+        films_vus:
+          type: integer
+          minimum: 0
+        note_moyenne:
+          type:
+          - number
+          - 'null'
+        genre_le_plus_vu:
+          type:
+          - string
+          - 'null'
+    MotDePasseChange:
+      type: object
+      additionalProperties: false
+      required:
+      - ancien_mot_de_passe
+      - nouveau_mot_de_passe
+      properties:
+        ancien_mot_de_passe:
+          type: string
+          writeOnly: true
+        nouveau_mot_de_passe:
+          type: string
+          minLength: 12
+          writeOnly: true
+    CompteSuppression:
+      type: object
+      additionalProperties: false
+      required:
+      - mot_de_passe
+      properties:
+        mot_de_passe:
+          type: string
+          writeOnly: true
+    MoiExport:
+      type: object
+      required:
+      - utilisateur
+      - suivis
+      properties:
+        utilisateur:
+          $ref: '#/components/schemas/Utilisateur'
+        suivis:
+          type: array
+          items:
+            $ref: '#/components/schemas/MoiSuiviItem'
+    AdminStatistiques:
+      type: object
+      required:
+      - films
+      - comptes
+      - par_genre
+      - par_type_support
+      - par_decennie
+      description: Statistiques agrégées uniquement (jamais de note individuelle)
+      properties:
+        films:
+          type: integer
+          minimum: 0
+        comptes:
+          type: object
+          required:
+          - actifs
+          - inactifs
+          properties:
+            actifs:
+              type: integer
+              minimum: 0
+            inactifs:
+              type: integer
+              minimum: 0
+        par_genre:
+          type: object
+          additionalProperties:
+            type: integer
+        par_type_support:
+          type: object
+          additionalProperties:
+            type: integer
+        par_decennie:
+          type: object
+          additionalProperties:
+            type: integer
+          description: Clés = année de début de décennie (ex. "2010")
+    AdminMotDePasseReset:
+      type: object
+      additionalProperties: false
+      required:
+      - nouveau_mot_de_passe
+      properties:
+        nouveau_mot_de_passe:
+          type: string
+          minLength: 12
+          writeOnly: true
     Support:
       type: object
       required:
@@ -333,6 +562,31 @@ components:
           format: date-time
         utilisateur:
           $ref: '#/components/schemas/Utilisateur'
+    HealthStatus:
+      type: object
+      required:
+      - status
+      - service
+      - mongodb
+      - version
+      properties:
+        status:
+          type: string
+          enum:
+          - ok
+          - degraded
+        service:
+          type: string
+          example: rt0705-videotheque-api
+        mongodb:
+          type: string
+          enum:
+          - up
+          - down
+        version:
+          type: string
+          description: SHA Git de l'image déployée (ENV GIT_SHA), `dev` en local
+          example: dev
     Erreur:
       type: object
       required:
@@ -973,6 +1227,114 @@ paths:
               $ref: '#/components/schemas/SuiviPatch'
       parameters:
       - *id014
+  /api/v1/admin/statistiques:
+    get:
+      tags:
+      - Administration
+      summary: Statistiques agrégées du catalogue et des comptes
+      x-required-role: admin
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminStatistiques'
+        '401':
+          description: Non authentifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '403':
+          description: Rôle insuffisant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+  /api/v1/admin/export/films:
+    get:
+      tags:
+      - Administration
+      summary: Export JSON du catalogue (format films.sample.json)
+      x-required-role: admin
+      responses:
+        '200':
+          description: Catalogue complet
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/FilmCreate'
+        '401':
+          description: Non authentifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '403':
+          description: Rôle insuffisant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+  /api/v1/admin/utilisateurs/{user_id}/mot-de-passe:
+    post:
+      tags:
+      - Administration
+      summary: Réinitialiser le mot de passe d'un compte (révoke ses sessions)
+      x-required-role: admin
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema: *id012
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminMotDePasseReset'
+      responses:
+        '204':
+          description: Mot de passe réinitialisé
+        '400':
+          description: Identifiant invalide
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '401':
+          description: Non authentifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '403':
+          description: Rôle insuffisant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '404':
+          description: Utilisateur introuvable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '415':
+          description: Content-Type incorrect
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '422':
+          description: Validation échouée
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
   /api/v1/admin/utilisateurs:
     get:
       summary: Lister les comptes sans données sensibles
@@ -1095,6 +1457,244 @@ paths:
         required: true
         schema: *id012
       description: Rôle admin obligatoire ; un user authentifié reçoit 403.
+  /api/v1/moi/suivis:
+    get:
+      tags:
+      - Espace personnel
+      summary: Liste de mes suivis avec résumé film
+      x-required-role: authenticated
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MoiSuiviItem'
+        '401':
+          description: Non authentifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+  /api/v1/moi/statistiques:
+    get:
+      tags:
+      - Espace personnel
+      summary: Statistiques personnelles de suivi
+      x-required-role: authenticated
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoiStatistiques'
+        '401':
+          description: Non authentifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+  /api/v1/moi/mot-de-passe:
+    post:
+      tags:
+      - Espace personnel
+      summary: Changer mon mot de passe (révoke les autres sessions)
+      x-required-role: authenticated
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MotDePasseChange'
+      responses:
+        '204':
+          description: Mot de passe mis à jour
+        '401':
+          description: Non authentifié ou ancien mot de passe incorrect
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '415':
+          description: Content-Type incorrect
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '422':
+          description: Validation échouée
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+  /api/v1/moi/export:
+    get:
+      tags:
+      - Espace personnel
+      summary: Export RGPD (profil sans secret + suivis)
+      x-required-role: authenticated
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoiExport'
+        '401':
+          description: Non authentifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+  /api/v1/moi:
+    delete:
+      tags:
+      - Espace personnel
+      summary: Supprimer mon compte (suivis + sessions)
+      x-required-role: authenticated
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompteSuppression'
+      responses:
+        '204':
+          description: Compte supprimé
+        '401':
+          description: Non authentifié ou mot de passe incorrect
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '409':
+          description: Dernier admin actif
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '415':
+          description: Content-Type incorrect
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '422':
+          description: Validation échouée
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+  /api/v1/tmdb/recherche:
+    get:
+      tags:
+      - TMDB
+      summary: Rechercher des films sur TMDB (pré-remplissage catalogue)
+      x-required-role: admin
+      parameters:
+      - name: q
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      - name: annee
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1888
+          maximum: 3000
+      responses:
+        '200':
+          description: Liste courte de résultats TMDB
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/TmdbSearchItem'
+        '400':
+          description: Paramètres invalides
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '401':
+          description: Non authentifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '403':
+          description: Rôle insuffisant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '503':
+          description: TMDB indisponible (réseau, timeout, token)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+  /api/v1/tmdb/films/{tmdb_id}:
+    get:
+      tags:
+      - TMDB
+      summary: Détail TMDB pour pré-remplir un film
+      x-required-role: admin
+      parameters:
+      - name: tmdb_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      responses:
+        '200':
+          description: Données de pré-remplissage
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TmdbFilmPrefill'
+        '401':
+          description: Non authentifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '403':
+          description: Rôle insuffisant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '404':
+          description: Film TMDB introuvable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '503':
+          description: TMDB indisponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
   /health:
     get:
       summary: Vérifier le fonctionnement API + MongoDB
@@ -1105,16 +1705,11 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  status:
-                    type: string
-                  database:
-                    type: string
+                $ref: '#/components/schemas/HealthStatus'
         '503':
-          description: Indisponible
+          description: MongoDB indisponible (réponse dégradée, même schéma)
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Erreur'
+                $ref: '#/components/schemas/HealthStatus'
       security: []

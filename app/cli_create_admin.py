@@ -4,16 +4,19 @@ Usage inside the API container:
 
     python -m app.cli_create_admin \\
       --email admin@example.test \\
-      --nom-affiche Admin \\
-      --password 'motdepasse12+'
+      --nom-affiche Admin
+
+Password is never accepted on the command line. Set ADMIN_PASSWORD for
+automation, otherwise the CLI prompts with a masked getpass input.
 """
 
 from __future__ import annotations
 
 import argparse
+import getpass
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from dotenv import load_dotenv
 from pymongo import MongoClient
@@ -27,8 +30,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Create the initial admin user")
     parser.add_argument("--email", required=True)
     parser.add_argument("--nom-affiche", required=True)
-    parser.add_argument("--password", required=True)
     return parser.parse_args(argv)
+
+
+def resolve_password() -> str:
+    """Read password from ADMIN_PASSWORD or an interactive getpass prompt."""
+    env_password = os.environ.get("ADMIN_PASSWORD")
+    if env_password is not None:
+        return env_password
+    return getpass.getpass("Mot de passe admin: ")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -37,7 +47,7 @@ def main(argv: list[str] | None = None) -> int:
 
     email = args.email.strip().lower()
     nom = args.nom_affiche.strip()
-    password = args.password
+    password = resolve_password()
 
     if len(nom) < 1 or len(nom) > 80:
         print("error: nom_affiche must be 1..80 characters", file=sys.stderr)
@@ -59,7 +69,7 @@ def main(argv: list[str] | None = None) -> int:
     db = client[db_name]
     ensure_indexes(db)
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     doc = {
         "email": email,
         "nom_affiche": nom,

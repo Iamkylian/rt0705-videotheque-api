@@ -36,9 +36,9 @@ def load_session_user():
 
     expire_le = session["expire_le"]
     if expire_le.tzinfo is None:
-        from datetime import timezone
+        from datetime import UTC
 
-        expire_le = expire_le.replace(tzinfo=timezone.utc)
+        expire_le = expire_le.replace(tzinfo=UTC)
     if expire_le <= utc_now():
         return None, None
 

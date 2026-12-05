@@ -5,6 +5,7 @@ from __future__ import annotations
 from flask import current_app, g
 from pymongo import ASCENDING
 from pymongo.database import Database
+from pymongo.errors import OperationFailure
 
 
 def get_db() -> Database:
@@ -27,7 +28,7 @@ def ensure_indexes(db: Database) -> None:
             expireAfterSeconds=0,
             name="ttl_expire_le",
         )
-    except Exception:
+    except (OperationFailure, TypeError, NotImplementedError):
         # mongomock / some servers may not support TTL the same way
         db.sessions.create_index("expire_le", name="idx_expire_le")
     db.films.create_index("titre", name="idx_titre")

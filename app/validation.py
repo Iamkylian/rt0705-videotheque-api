@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 PHYSIC_FORMATS = {"DVD", "Blu-ray", "Blu-ray 4K", "VHS", "Autre"}
@@ -17,14 +17,18 @@ FILM_CREATE_FIELDS = {
     "duree_minutes",
     "synopsis",
     "affiche_url",
+    "tmdb_id",
+    "backdrop_url",
+    "bande_annonce_youtube",
     "supports",
 }
 FILM_PATCH_FIELDS = FILM_CREATE_FIELDS - {"supports"}
 HTTPS_RE = re.compile(r"^https://")
+YOUTUBE_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
 
 def max_film_year(now: datetime | None = None) -> int:
-    base = now or datetime.now(timezone.utc)
+    base = now or datetime.now(UTC)
     return base.year + 2
 
 
@@ -84,14 +88,18 @@ def validate_film_create(payload: dict) -> tuple[dict | None, list]:
         details.append({"field": "titre", "issue": "invalid"})
 
     annee = payload.get("annee")
-    if "annee" in payload:
-        if not _is_int(annee) or annee < 1888 or annee > max_film_year():
-            details.append({"field": "annee", "issue": "invalid"})
+    if "annee" in payload and (
+        not _is_int(annee) or annee < 1888 or annee > max_film_year()
+    ):
+        details.append({"field": "annee", "issue": "invalid"})
 
     realisateur = payload.get("realisateur", None)
-    if "realisateur" in payload and realisateur is not None:
-        if not isinstance(realisateur, str) or not (1 <= len(realisateur) <= 120):
-            details.append({"field": "realisateur", "issue": "invalid"})
+    if (
+        "realisateur" in payload
+        and realisateur is not None
+        and (not isinstance(realisateur, str) or not (1 <= len(realisateur) <= 120))
+    ):
+        details.append({"field": "realisateur", "issue": "invalid"})
 
     genres = payload.get("genres", []) if "genres" in payload else []
     if not isinstance(genres, list) or len(genres) > 8:
@@ -108,19 +116,56 @@ def validate_film_create(payload: dict) -> tuple[dict | None, list]:
                 seen.add(genre)
 
     duree = payload.get("duree_minutes", None)
-    if "duree_minutes" in payload and duree is not None:
-        if not _is_int(duree) or duree < 1 or duree > 600:
-            details.append({"field": "duree_minutes", "issue": "invalid"})
+    if "duree_minutes" in payload and duree is not None and (
+        not _is_int(duree) or duree < 1 or duree > 600
+    ):
+        details.append({"field": "duree_minutes", "issue": "invalid"})
 
     synopsis = payload.get("synopsis", None)
-    if "synopsis" in payload and synopsis is not None:
-        if not isinstance(synopsis, str) or len(synopsis) > 2000:
-            details.append({"field": "synopsis", "issue": "invalid"})
+    if (
+        "synopsis" in payload
+        and synopsis is not None
+        and (not isinstance(synopsis, str) or len(synopsis) > 2000)
+    ):
+        details.append({"field": "synopsis", "issue": "invalid"})
 
     affiche = payload.get("affiche_url", None)
-    if "affiche_url" in payload and affiche is not None:
-        if not isinstance(affiche, str) or len(affiche) > 2048 or not HTTPS_RE.match(affiche):
-            details.append({"field": "affiche_url", "issue": "invalid"})
+    if (
+        "affiche_url" in payload
+        and affiche is not None
+        and (
+            not isinstance(affiche, str)
+            or len(affiche) > 2048
+            or not HTTPS_RE.match(affiche)
+        )
+    ):
+        details.append({"field": "affiche_url", "issue": "invalid"})
+
+    tmdb_id = payload.get("tmdb_id")
+    if "tmdb_id" in payload and tmdb_id is not None and (
+        not _is_int(tmdb_id) or tmdb_id < 1
+    ):
+        details.append({"field": "tmdb_id", "issue": "invalid"})
+
+    backdrop = payload.get("backdrop_url")
+    if (
+        "backdrop_url" in payload
+        and backdrop is not None
+        and (
+            not isinstance(backdrop, str)
+            or len(backdrop) > 2048
+            or not HTTPS_RE.match(backdrop)
+        )
+    ):
+        details.append({"field": "backdrop_url", "issue": "invalid"})
+
+    youtube = payload.get("bande_annonce_youtube")
+    if (
+        "bande_annonce_youtube" in payload
+        and youtube is not None
+        and (not isinstance(youtube, str) or not YOUTUBE_KEY_RE.match(youtube))
+    ):
+        details.append({"field": "bande_annonce_youtube", "issue": "invalid"})
 
     supports_out: list[dict] = []
     supports = payload.get("supports")
@@ -137,7 +182,7 @@ def validate_film_create(payload: dict) -> tuple[dict | None, list]:
     if details:
         return None, details
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     doc = {
         "titre": titre,
         "realisateur": realisateur if "realisateur" in payload else None,
@@ -146,6 +191,9 @@ def validate_film_create(payload: dict) -> tuple[dict | None, list]:
         "duree_minutes": duree if "duree_minutes" in payload else None,
         "synopsis": synopsis if "synopsis" in payload else None,
         "affiche_url": affiche if "affiche_url" in payload else None,
+        "tmdb_id": tmdb_id if "tmdb_id" in payload else None,
+        "backdrop_url": backdrop if "backdrop_url" in payload else None,
+        "bande_annonce_youtube": youtube if "bande_annonce_youtube" in payload else None,
         "supports": supports_out,
         "cree_le": now,
         "modifie_le": now,
@@ -170,6 +218,9 @@ def validate_film_patch(payload: dict, existing: dict) -> tuple[dict | None, lis
         "duree_minutes": existing.get("duree_minutes"),
         "synopsis": existing.get("synopsis"),
         "affiche_url": existing.get("affiche_url"),
+        "tmdb_id": existing.get("tmdb_id"),
+        "backdrop_url": existing.get("backdrop_url"),
+        "bande_annonce_youtube": existing.get("bande_annonce_youtube"),
         "supports": existing.get("supports") or [],
     }
 
@@ -186,6 +237,9 @@ def validate_film_patch(payload: dict, existing: dict) -> tuple[dict | None, lis
         "duree_minutes": merged["duree_minutes"],
         "synopsis": merged["synopsis"],
         "affiche_url": merged["affiche_url"],
+        "tmdb_id": merged["tmdb_id"],
+        "backdrop_url": merged["backdrop_url"],
+        "bande_annonce_youtube": merged["bande_annonce_youtube"],
         "supports": [
             {
                 "type": s["type"],
@@ -213,7 +267,7 @@ def validate_film_patch(payload: dict, existing: dict) -> tuple[dict | None, lis
     # Preserve existing support IDs (patch does not touch supports).
     validated["supports"] = existing.get("supports") or []
     validated["cree_le"] = existing["cree_le"]
-    validated["modifie_le"] = datetime.now(timezone.utc)
+    validated["modifie_le"] = datetime.now(UTC)
     return validated, []
 
 
@@ -254,19 +308,24 @@ def validate_utilisateur_create(payload: dict) -> tuple[dict | None, list]:
             details.append({"field": required, "issue": "required"})
 
     email = payload.get("email")
-    if "email" in payload:
-        if not isinstance(email, str) or "@" not in email.strip() or len(email.strip()) > 254:
-            details.append({"field": "email", "issue": "invalid"})
+    if "email" in payload and (
+        not isinstance(email, str)
+        or "@" not in email.strip()
+        or len(email.strip()) > 254
+    ):
+        details.append({"field": "email", "issue": "invalid"})
 
     nom = payload.get("nom_affiche")
-    if "nom_affiche" in payload:
-        if not isinstance(nom, str) or not (1 <= len(nom.strip()) <= 80):
-            details.append({"field": "nom_affiche", "issue": "invalid"})
+    if "nom_affiche" in payload and (
+        not isinstance(nom, str) or not (1 <= len(nom.strip()) <= 80)
+    ):
+        details.append({"field": "nom_affiche", "issue": "invalid"})
 
     password = payload.get("mot_de_passe")
-    if "mot_de_passe" in payload:
-        if not isinstance(password, str) or len(password) < 12:
-            details.append({"field": "mot_de_passe", "issue": "too_short"})
+    if "mot_de_passe" in payload and (
+        not isinstance(password, str) or len(password) < 12
+    ):
+        details.append({"field": "mot_de_passe", "issue": "too_short"})
 
     if details:
         return None, details
@@ -351,3 +410,76 @@ def validate_suivi_patch(payload: dict, current: dict | None) -> tuple[dict | No
     if details:
         return None, details
     return base, []
+
+
+def validate_mot_de_passe_change(payload: dict) -> tuple[dict | None, list]:
+    details: list = []
+    allowed = {"ancien_mot_de_passe", "nouveau_mot_de_passe"}
+    unknown = set(payload.keys()) - allowed
+    for name in sorted(unknown):
+        details.append({"field": name, "issue": "unknown"})
+
+    for required in ("ancien_mot_de_passe", "nouveau_mot_de_passe"):
+        if required not in payload:
+            details.append({"field": required, "issue": "required"})
+
+    ancien = payload.get("ancien_mot_de_passe")
+    if "ancien_mot_de_passe" in payload and (
+        not isinstance(ancien, str) or not ancien
+    ):
+        details.append({"field": "ancien_mot_de_passe", "issue": "invalid"})
+
+    nouveau = payload.get("nouveau_mot_de_passe")
+    if "nouveau_mot_de_passe" in payload and (
+        not isinstance(nouveau, str) or len(nouveau) < 12
+    ):
+        details.append({"field": "nouveau_mot_de_passe", "issue": "too_short"})
+
+    if details:
+        return None, details
+    return {
+        "ancien_mot_de_passe": ancien,
+        "nouveau_mot_de_passe": nouveau,
+    }, []
+
+
+def validate_compte_suppression(payload: dict) -> tuple[dict | None, list]:
+    details: list = []
+    allowed = {"mot_de_passe"}
+    unknown = set(payload.keys()) - allowed
+    for name in sorted(unknown):
+        details.append({"field": name, "issue": "unknown"})
+
+    if "mot_de_passe" not in payload:
+        details.append({"field": "mot_de_passe", "issue": "required"})
+
+    password = payload.get("mot_de_passe")
+    if "mot_de_passe" in payload and (
+        not isinstance(password, str) or not password
+    ):
+        details.append({"field": "mot_de_passe", "issue": "invalid"})
+
+    if details:
+        return None, details
+    return {"mot_de_passe": password}, []
+
+
+def validate_admin_password_reset(payload: dict) -> tuple[dict | None, list]:
+    details: list = []
+    allowed = {"nouveau_mot_de_passe"}
+    unknown = set(payload.keys()) - allowed
+    for name in sorted(unknown):
+        details.append({"field": name, "issue": "unknown"})
+
+    if "nouveau_mot_de_passe" not in payload:
+        details.append({"field": "nouveau_mot_de_passe", "issue": "required"})
+
+    password = payload.get("nouveau_mot_de_passe")
+    if "nouveau_mot_de_passe" in payload and (
+        not isinstance(password, str) or len(password) < 12
+    ):
+        details.append({"field": "nouveau_mot_de_passe", "issue": "too_short"})
+
+    if details:
+        return None, details
+    return {"nouveau_mot_de_passe": password}, []

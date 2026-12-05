@@ -14,7 +14,11 @@ from app.db import get_db
 from app.errors import error_response
 from app.security import hash_password, utc_now
 from app.serializers import serialize_utilisateur
-from app.validation import validate_utilisateur_create, validate_utilisateur_patch
+from app.validation import (
+    validate_admin_password_reset,
+    validate_utilisateur_create,
+    validate_utilisateur_patch,
+)
 
 bp = Blueprint("admin_users", __name__, url_prefix="/api/v1/admin/utilisateurs")
 bp.strict_slashes = False
@@ -134,3 +138,41 @@ def patch_user(user_id: str):
     db.utilisateurs.update_one({"_id": oid}, {"$set": updates})
     updated = db.utilisateurs.find_one({"_id": oid})
     return jsonify(serialize_utilisateur(updated)), 200
+
+
+@bp.post("/<user_id>/mot-de-passe")
+@require_role("admin")
+def reset_password(user_id: str):
+    oid = _parse_object_id(user_id)
+    if oid is None:
+        return error_response(400, "BAD_REQUEST", "Identifiant invalide")
+
+    payload, err = _require_json_object()
+    if err is not None:
+        return err
+
+    data, details = validate_admin_password_reset(payload)
+    if details:
+        return error_response(
+            422,
+            "VALIDATION_ERROR",
+            "Validation échouée",
+            details=details,
+        )
+
+    db = get_db()
+    user = db.utilisateurs.find_one({"_id": oid})
+    if user is None:
+        return error_response(404, "NOT_FOUND", "Utilisateur introuvable")
+
+    db.utilisateurs.update_one(
+        {"_id": oid},
+        {
+            "$set": {
+                "password_hash": hash_password(data["nouveau_mot_de_passe"]),
+                "modifie_le": utc_now(),
+            }
+        },
+    )
+    db.sessions.delete_many({"utilisateur_id": oid})
+    return ("", 204)
