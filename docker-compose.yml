@@ -51,6 +51,7 @@ services:
       - ./app:/app/app
       # Tests run inside the container via: docker compose exec api pytest -q
       - ./tests:/app/tests:ro
+      - ./data:/app/data:ro
     working_dir: /app
     environment:
       PYTHONPATH: /app

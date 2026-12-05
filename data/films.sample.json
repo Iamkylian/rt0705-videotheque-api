@@ -3,62 +3,148 @@
     "titre": "Inception",
     "realisateur": "Christopher Nolan",
     "annee": 2010,
-    "genres": [
-      "Science-fiction",
-      "Thriller"
-    ],
+    "genres": ["Science-fiction", "Thriller"],
     "duree_minutes": 148,
-    "synopsis": "Un spécialiste infiltre les rêves.",
+    "synopsis": "Un spécialiste infiltre les rêves pour voler des secrets.",
     "affiche_url": null,
     "supports": [
-      {
-        "type": "physique",
-        "format": "Blu-ray",
-        "emplacement": "Étagère A2"
-      },
-      {
-        "type": "numerique",
-        "format": "MKV",
-        "emplacement": "NAS/Films/Inception.mkv"
-      }
+      {"type": "physique", "format": "Blu-ray", "emplacement": "Étagère A2"},
+      {"type": "numerique", "format": "MKV", "emplacement": "NAS/Films/Inception.mkv"}
     ]
   },
   {
     "titre": "Interstellar",
     "realisateur": "Christopher Nolan",
     "annee": 2014,
-    "genres": [
-      "Science-fiction",
-      "Drame"
-    ],
+    "genres": ["Science-fiction", "Drame"],
     "duree_minutes": 169,
     "synopsis": "Une expédition spatiale recherche une nouvelle planète habitable.",
     "affiche_url": null,
     "supports": [
-      {
-        "type": "physique",
-        "format": "DVD",
-        "emplacement": "Bibliothèque salon"
-      }
+      {"type": "physique", "format": "DVD", "emplacement": "Bibliothèque salon"}
     ]
   },
   {
     "titre": "Le Voyage de Chihiro",
     "realisateur": "Hayao Miyazaki",
     "annee": 2001,
-    "genres": [
-      "Animation",
-      "Fantastique"
-    ],
+    "genres": ["Animation", "Fantastique"],
     "duree_minutes": 125,
-    "synopsis": "Une jeune fille découvre un monde mystérieux.",
+    "synopsis": "Une jeune fille découvre un monde mystérieux peuplé d'esprits.",
     "affiche_url": null,
     "supports": [
-      {
-        "type": "numerique",
-        "format": "MP4",
-        "emplacement": "NAS/Animation/Chihiro.mp4"
-      }
+      {"type": "numerique", "format": "MP4", "emplacement": "NAS/Animation/Chihiro.mp4"}
+    ]
+  },
+  {
+    "titre": "The Matrix",
+    "realisateur": "Lana Wachowski",
+    "annee": 1999,
+    "genres": ["Science-fiction", "Action"],
+    "duree_minutes": 136,
+    "synopsis": "Un hacker découvre que le monde est une simulation.",
+    "affiche_url": null,
+    "supports": [
+      {"type": "physique", "format": "DVD", "emplacement": "Boîte Matrix"},
+      {"type": "numerique", "format": "AVI", "emplacement": "HDD/Classiques/Matrix.avi"}
+    ]
+  },
+  {
+    "titre": "Amélie",
+    "realisateur": "Jean-Pierre Jeunet",
+    "annee": 2001,
+    "genres": ["Comédie", "Romance"],
+    "duree_minutes": 122,
+    "synopsis": "Amélie Poulain décide d'améliorer le quotidien de ceux qui l'entourent.",
+    "affiche_url": null,
+    "supports": [
+      {"type": "physique", "format": "Blu-ray", "emplacement": "Étagère FR-1"}
+    ]
+  },
+  {
+    "titre": "Parasite",
+    "realisateur": "Bong Joon-ho",
+    "annee": 2019,
+    "genres": ["Thriller", "Drame"],
+    "duree_minutes": 132,
+    "synopsis": "Une famille démunie s'immisce dans la vie d'une famille aisée.",
+    "affiche_url": null,
+    "supports": [
+      {"type": "numerique", "format": "MKV", "emplacement": "NAS/Corée/Parasite.mkv"}
+    ]
+  },
+  {
+    "titre": "Le Seigneur des anneaux : La Communauté de l'anneau",
+    "realisateur": "Peter Jackson",
+    "annee": 2001,
+    "genres": ["Fantastique", "Aventure"],
+    "duree_minutes": 178,
+    "synopsis": "Frodon hérite d'un anneau qui menace la Terre du Milieu.",
+    "affiche_url": null,
+    "supports": [
+      {"type": "physique", "format": "Blu-ray 4K", "emplacement": "Coffret LOTR 1"},
+      {"type": "numerique", "format": "MP4", "emplacement": "NAS/LOTR/Fellowship.mp4"}
+    ]
+  },
+  {
+    "titre": "Pulp Fiction",
+    "realisateur": "Quentin Tarantino",
+    "annee": 1994,
+    "genres": ["Crime", "Drame"],
+    "duree_minutes": 154,
+    "synopsis": "Histoires croisées de gangsters à Los Angeles.",
+    "affiche_url": null,
+    "supports": [
+      {"type": "physique", "format": "VHS", "emplacement": "Cave / carton VHS"}
+    ]
+  },
+  {
+    "titre": "Avatar",
+    "realisateur": "James Cameron",
+    "annee": 2009,
+    "genres": ["Science-fiction", "Aventure"],
+    "duree_minutes": 162,
+    "synopsis": "Un marine paralysé est envoyé sur Pandora dans un avatar Na'vi.",
+    "affiche_url": null,
+    "supports": [
+      {"type": "physique", "format": "Blu-ray 4K", "emplacement": "Étagère SF-1"}
+    ]
+  },
+  {
+    "titre": "Dune",
+    "realisateur": "Denis Villeneuve",
+    "annee": 2021,
+    "genres": ["Science-fiction", "Aventure"],
+    "duree_minutes": 155,
+    "synopsis": "Paul Atréides affronte son destin sur Arrakis.",
+    "affiche_url": null,
+    "supports": [
+      {"type": "physique", "format": "Blu-ray", "emplacement": "Étagère SF-3"},
+      {"type": "numerique", "format": "MKV", "emplacement": "NAS/SF/Dune2021.mkv"}
+    ]
+  },
+  {
+    "titre": "La Haine",
+    "realisateur": "Mathieu Kassovitz",
+    "annee": 1995,
+    "genres": ["Drame"],
+    "duree_minutes": 98,
+    "synopsis": "24 heures dans la vie de trois jeunes de banlieue.",
+    "affiche_url": null,
+    "supports": [
+      {"type": "numerique", "format": "MP4", "emplacement": "NAS/FR/LaHaine.mp4"}
+    ]
+  },
+  {
+    "titre": "Whiplash",
+    "realisateur": "Damien Chazelle",
+    "annee": 2014,
+    "genres": ["Drame", "Musique"],
+    "duree_minutes": 107,
+    "synopsis": "Un jeune batteur poussé à l'extrême par son professeur.",
+    "affiche_url": null,
+    "supports": [
+      {"type": "physique", "format": "Blu-ray", "emplacement": "Étagère M-2"}
     ]
   }
 ]
