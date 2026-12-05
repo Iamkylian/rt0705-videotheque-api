@@ -6,7 +6,7 @@ import json
 import os
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
 
 TMDB_API_BASE = "https://api.themoviedb.org/3"
@@ -35,6 +35,10 @@ def _image_url(path: str | None, size: str) -> str | None:
 
 def _http_get(url: str, token: str) -> dict[str, Any]:
     """GET JSON from TMDB. Overridable in tests (no real network)."""
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or not parsed.netloc.endswith("themoviedb.org"):
+        raise TmdbUnavailable("refusing non-HTTPS TMDB URL")
+
     request = Request(
         url,
         headers={
@@ -44,7 +48,8 @@ def _http_get(url: str, token: str) -> dict[str, Any]:
         method="GET",
     )
     try:
-        with urlopen(request, timeout=TMDB_TIMEOUT_SECONDS) as response:
+        # B310: urlopen is safe here — scheme/host validated above (https + themoviedb.org).
+        with urlopen(request, timeout=TMDB_TIMEOUT_SECONDS) as response:  # nosec B310
             payload = json.loads(response.read().decode("utf-8"))
     except HTTPError as exc:
         if exc.code == 404:
