@@ -29,7 +29,7 @@ def ssl_context(conf, default_ssl_context_factory):
     context.check_hostname = False
 
     if os.path.isdir(capath) and any(
-        name.endswith(".r0") or name.endswith(".r1") for name in os.listdir(capath)
+        name.endswith((".r0", ".r1")) for name in os.listdir(capath)
     ):
         context.load_verify_locations(capath=capath)
         context.verify_flags = ssl.VERIFY_CRL_CHECK_LEAF

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import importlib.util
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -54,6 +53,7 @@ def test_deploy_script_rejects_invalid_tag():
     script = ROOT / "scripts" / "deploy.sh"
     proc = subprocess.run(
         ["bash", str(script), "bad-tag!"],
+        check=False,
         cwd=ROOT,
         capture_output=True,
         text=True,
