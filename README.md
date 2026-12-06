@@ -20,9 +20,30 @@ sudo ./scripts/deploy.sh --rollback      # previous tag
 sudo GIT_SHA=$(git rev-parse HEAD) docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 ```
 
-## Health (HTTPS + mTLS)
+## Certificates (lab CA)
+
+| File | Role |
+|---|---|
+| `lab-ca.crt` | Trust store (curl `--cacert`, browsers) |
+| `api.crt` / `api.key` | Gunicorn server TLS |
+| `frontend.crt` / `frontend.key` | **mTLS client** (EKU clientAuth) — API calls from the web tier |
+| `web.crt` / `web.key` | **nginx server** TLS (EKU serverAuth, SAN `10.11.14.77`) — browsers |
 
 ```bash
+./scripts/gen_lab_certs.sh
+./scripts/gen_client_cert.sh
+./scripts/gen_web_cert.sh
+./scripts/copy_certs_to_frontend.sh
+```
+
+Private keys are generated mode `600`. Bind-mounted keys read by non-root containers may need `chmod 644` (lab) or `chown`/`640`+group on the host.
+
+## Health
+
+```bash
+# API (mTLS)
 curl -sS --cacert certs/lab-ca.crt --cert certs/frontend.crt --key certs/frontend.key \
   https://127.0.0.1:5000/health
+# Frontend nginx (server cert web.crt — never use -k)
+curl -sS --cacert certs/lab-ca.crt https://10.11.14.77/health
 ```

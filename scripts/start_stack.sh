@@ -7,10 +7,12 @@ BACKEND_HOST="${BACKEND_HOST:-rt0705-backend}"
 FRONTEND_HOST="${FRONTEND_HOST:-rt0705-frontend}"
 BACKEND_DIR="${BACKEND_DIR:-~/projects/rt0705-videotheque-api}"
 FRONTEND_DIR="${FRONTEND_DIR:-~/projects/rt0705-videotheque-serveur}"
-# CA path on the backend host (used by curl --cacert over SSH).
+# CA / mTLS paths on the backend host (used by curl over SSH).
 BACKEND_CA="${BACKEND_CA:-${BACKEND_DIR}/certs/lab-ca.crt}"
 BACKEND_CERT="${BACKEND_CERT:-${BACKEND_DIR}/certs/frontend.crt}"
 BACKEND_KEY="${BACKEND_KEY:-${BACKEND_DIR}/certs/frontend.key}"
+# Frontend nginx trust (lab CA) for HTTPS /health — not the mTLS client cert.
+FRONTEND_CA="${FRONTEND_CA:-${FRONTEND_DIR}/certs/lab-ca.crt}"
 DEPLOY_TAG="${DEPLOY_TAG:-latest}"
 
 echo "==> Deploying backend API from GHCR on ${BACKEND_HOST} (tag=${DEPLOY_TAG})"
@@ -29,12 +31,12 @@ for i in $(seq 1 30); do
   sleep 2
 done
 
-echo "==> Starting frontend on ${FRONTEND_HOST}"
-ssh -t "${FRONTEND_HOST}" "cd ${FRONTEND_DIR} && sudo docker compose up -d --build"
+echo "==> Deploying frontend from GHCR on ${FRONTEND_HOST} (tag=${DEPLOY_TAG})"
+ssh -t "${FRONTEND_HOST}" "cd ${FRONTEND_DIR} && sudo ./scripts/deploy.sh ${DEPLOY_TAG}"
 
-echo "==> Waiting for web /health"
+echo "==> Waiting for web /health (HTTPS, verify lab CA — no -k)"
 for i in $(seq 1 30); do
-  if ssh "${FRONTEND_HOST}" "curl -sf http://127.0.0.1:8080/health >/dev/null"; then
+  if ssh "${FRONTEND_HOST}" "curl -sf --cacert ${FRONTEND_CA} https://127.0.0.1/health >/dev/null"; then
     echo "Frontend is up"
     break
   fi
@@ -46,5 +48,5 @@ for i in $(seq 1 30); do
 done
 
 echo "Stack ready:"
-echo "  API  https://10.11.14.76:5000/health  (curl --cacert + client cert)"
-echo "  WEB  http://10.11.14.77:8080/"
+echo "  API  https://10.11.14.76:5000/health  (curl --cacert + mTLS client cert)"
+echo "  WEB  https://10.11.14.77/health       (curl --cacert certs/lab-ca.crt)"

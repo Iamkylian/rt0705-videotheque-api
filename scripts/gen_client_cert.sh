@@ -48,10 +48,10 @@ if [[ -f "$CERTS/frontend.key" ]]; then
 fi
 
 install -m 644 "$TMP/frontend.crt" "$CERTS/frontend.crt"
-install -m 644 "$TMP/frontend.key" "$CERTS/frontend.key"
-# Convenient bundle for some HTTP clients
+install -m 600 "$TMP/frontend.key" "$CERTS/frontend.key"
+# Bundle for some HTTP clients (contains the private key → 600).
 cat "$CERTS/frontend.crt" "$CERTS/frontend.key" > "$CERTS/frontend.pem"
-chmod 644 "$CERTS/frontend.pem"
+chmod 600 "$CERTS/frontend.pem"
 
 # Revoke the previous client cert so leaked keys stop working (CRL).
 if [[ -f "$CERTS/frontend.crt.prev" ]]; then
@@ -62,4 +62,10 @@ echo "Generated client cert for CN=${CN}:"
 echo "  $CERTS/frontend.crt"
 echo "  $CERTS/frontend.key"
 echo "  $CERTS/frontend.pem"
-echo "Copy these to the frontend VM (./scripts/copy_certs_to_frontend.sh) and recreate the API."
+echo "Copy with ./scripts/copy_certs_to_frontend.sh ; API needs recreate if CRL changed."
+echo
+echo "Permissions: private key/pem are mode 600."
+echo "The API container healthcheck (USER app) must read certs/frontend.key via the bind mount."
+echo "Lab choice after generation on the backend host:"
+echo "  chmod 644 certs/frontend.key    # simplest for non-root container read"
+echo "  # or: chmod 640 + chgrp matching a shared group mapped into the container"
