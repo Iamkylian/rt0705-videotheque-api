@@ -36,3 +36,7 @@ mongodb_data/
 *.log
 dump/
 backups/
+
+# Deploy state (P4-2)
+.deployed_tag
+.previous_tag

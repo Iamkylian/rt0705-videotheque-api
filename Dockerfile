@@ -17,6 +17,8 @@ COPY requirements-dev.txt .
 RUN pip install --no-cache-dir -r requirements-dev.txt
 
 COPY tests ./tests
+# deploy.sh + image_tag.py validated by tests/test_image_tag.py (P4-2)
+COPY scripts ./scripts
 
 ENV PYTHONPATH=/app
 

@@ -1,0 +1,18 @@
+# Development overrides (D43): local build + host-mounted Flask code (subject requirement).
+# Usage:
+#   sudo GIT_SHA=$(git rev-parse HEAD) docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+services:
+  api:
+    image: rt0705-videotheque-api-api:dev
+    build:
+      context: .
+      target: runtime
+      args:
+        GIT_SHA: ${GIT_SHA:-dev}
+    volumes:
+      # TP requirement: Flask code shared with the host for live edits.
+      - ./app:/app/app
+      # Tests run inside the container via: docker compose exec api pytest -q
+      - ./tests:/app/tests:ro
+      - ./data:/app/data:ro
+      - ./certs:/certs:ro

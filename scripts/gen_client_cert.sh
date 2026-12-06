@@ -38,14 +38,28 @@ openssl x509 -req \
   -sha256 \
   -extfile "$TMP/frontend.ext"
 
+# Keep previous material for revoke/incident checks (gitignored under certs/).
+if [[ -f "$CERTS/frontend.crt" ]]; then
+  cp -a "$CERTS/frontend.crt" "$CERTS/frontend.crt.prev"
+fi
+if [[ -f "$CERTS/frontend.key" ]]; then
+  cp -a "$CERTS/frontend.key" "$CERTS/frontend.key.prev"
+  chmod 600 "$CERTS/frontend.key.prev" 2>/dev/null || true
+fi
+
 install -m 644 "$TMP/frontend.crt" "$CERTS/frontend.crt"
 install -m 644 "$TMP/frontend.key" "$CERTS/frontend.key"
 # Convenient bundle for some HTTP clients
 cat "$CERTS/frontend.crt" "$CERTS/frontend.key" > "$CERTS/frontend.pem"
 chmod 644 "$CERTS/frontend.pem"
 
+# Revoke the previous client cert so leaked keys stop working (CRL).
+if [[ -f "$CERTS/frontend.crt.prev" ]]; then
+  "$(cd "$(dirname "$0")" && pwd)/revoke_client_cert.sh" "$CERTS/frontend.crt.prev" || true
+fi
+
 echo "Generated client cert for CN=${CN}:"
 echo "  $CERTS/frontend.crt"
 echo "  $CERTS/frontend.key"
 echo "  $CERTS/frontend.pem"
-echo "Copy these to the frontend VM and set TLS_MTLS=1 on the API."
+echo "Copy these to the frontend VM (./scripts/copy_certs_to_frontend.sh) and recreate the API."
