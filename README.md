@@ -7,10 +7,10 @@ API Flask + MongoDB (tier données) — RT0705.
 ```bash
 # Once: sudo docker login ghcr.io -u <github-user>
 sudo ./scripts/deploy.sh latest          # or a full/short Git SHA
-sudo ./scripts/deploy.sh --rollback      # previous tag
+sudo ./scripts/deploy.sh --rollback      # previous *SHA* (never the floating tag latest)
 ```
 
-`docker-compose.yml` uses `ghcr.io/iamkylian/rt0705-videotheque-api:${IMAGE_TAG:-latest}` (no local build, no `./app` mount).
+`docker-compose.yml` uses `ghcr.io/iamkylian/rt0705-videotheque-api:${IMAGE_TAG:-latest}` (no local build, no `./app` mount). After a successful deploy, `.deployed_tag` stores the **full GIT_SHA** from `/health` (never `latest`).
 
 ## Development (build + bind mounts)
 
