@@ -18,6 +18,10 @@ os.environ.setdefault(
     "mongodb://videotheque_app:test@localhost:27017/videotheque?authSource=videotheque",
 )
 os.environ.setdefault("MONGO_DB_NAME", "videotheque")
+if not os.environ.get("TOTP_ENC_KEY"):
+    from cryptography.fernet import Fernet
+
+    os.environ["TOTP_ENC_KEY"] = Fernet.generate_key().decode()
 
 
 @pytest.fixture()

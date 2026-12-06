@@ -18,6 +18,7 @@ def serialize_utilisateur(doc: dict) -> dict:
         "nom_affiche": doc["nom_affiche"],
         "role": doc["role"],
         "actif": bool(doc.get("actif", True)),
+        "totp_actif": bool(doc.get("totp_actif", False)),
     }
 
 
@@ -36,6 +37,19 @@ def serialize_suivi(doc: dict | None) -> dict:
     return {
         "vu": bool(doc.get("vu", False)),
         "note": doc.get("note"),
+    }
+
+
+def serialize_audit(doc: dict) -> dict:
+    """Public audit row — never includes secrets (none should be stored)."""
+    return {
+        "id": str(doc["_id"]),
+        "date": to_iso8601(doc["date"]),
+        "evenement": doc["evenement"],
+        "acteur_id": doc.get("acteur_id"),
+        "cible": doc.get("cible"),
+        "ip_source": doc.get("ip_source"),
+        "resultat": doc["resultat"],
     }
 
 

@@ -1,13 +1,18 @@
-"""Admin aggregate statistics and catalogue export."""
+"""Admin aggregate statistics, catalogue export, and audit journal."""
 
 from __future__ import annotations
 
+import math
 from collections import Counter
 
-from flask import Blueprint, jsonify
+from flask import Blueprint, jsonify, request
+from pymongo import DESCENDING
 
+from app.audit import JOURNAL_PAGE_SIZE, KNOWN_EVENTS
 from app.auth import require_role
 from app.db import get_db
+from app.errors import error_response
+from app.serializers import serialize_audit
 
 bp = Blueprint("admin", __name__, url_prefix="/api/v1/admin")
 
@@ -83,3 +88,58 @@ def export_films():
     db = get_db()
     films = db.films.find().sort([("titre", 1), ("annee", 1)])
     return jsonify([_export_film(film) for film in films]), 200
+
+
+@bp.get("/journal")
+@require_role("admin")
+def journal():
+    db = get_db()
+    details: list[dict] = []
+
+    evenement = request.args.get("evenement")
+    if evenement is not None and evenement not in KNOWN_EVENTS:
+        details.append({"field": "evenement", "issue": "invalid"})
+
+    page_raw = request.args.get("page")
+    page = 1
+    if page_raw is not None and page_raw != "":
+        try:
+            page = int(page_raw)
+        except ValueError:
+            details.append({"field": "page", "issue": "invalid"})
+            page = -1
+    if page < 1 and "page" not in {d["field"] for d in details}:
+        details.append({"field": "page", "issue": "invalid"})
+
+    if details:
+        return error_response(
+            400,
+            "BAD_REQUEST",
+            "Paramètres invalides",
+            details=details,
+        )
+
+    query: dict = {}
+    if evenement:
+        query["evenement"] = evenement
+
+    total = db.audit.count_documents(query)
+    pages = math.ceil(total / JOURNAL_PAGE_SIZE) if total else 0
+    cursor = (
+        db.audit.find(query)
+        .sort([("date", DESCENDING)])
+        .skip((page - 1) * JOURNAL_PAGE_SIZE)
+        .limit(JOURNAL_PAGE_SIZE)
+    )
+    items = [serialize_audit(doc) for doc in cursor]
+    return jsonify(
+        {
+            "items": items,
+            "pagination": {
+                "page": page,
+                "limit": JOURNAL_PAGE_SIZE,
+                "total": total,
+                "pages": pages,
+            },
+        }
+    ), 200

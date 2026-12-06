@@ -11,6 +11,12 @@ from bson.errors import InvalidId
 from flask import Blueprint, g, jsonify, request
 from pymongo import ASCENDING, DESCENDING
 
+from app.audit import (
+    FILM_CREATE,
+    FILM_DELETE,
+    RESULT_SUCCESS,
+    record_audit,
+)
 from app.auth import require_auth, require_role
 from app.db import get_db
 from app.errors import error_response
@@ -240,6 +246,13 @@ def create_film():
     db = get_db()
     result = db.films.insert_one(doc)
     created = db.films.find_one({"_id": result.inserted_id})
+    record_audit(
+        db,
+        evenement=FILM_CREATE,
+        resultat=RESULT_SUCCESS,
+        acteur_id=g.current_user["_id"],
+        cible={"film_id": str(created["_id"]), "titre": created.get("titre")},
+    )
     body = serialize_film(created, None)
     response = jsonify(body)
     response.status_code = 201
@@ -286,11 +299,19 @@ def delete_film(film_id: str):
         return error_response(400, "BAD_REQUEST", "Identifiant invalide")
 
     db = get_db()
-    result = db.films.delete_one({"_id": oid})
-    if result.deleted_count == 0:
+    existing = db.films.find_one({"_id": oid})
+    if existing is None:
         return error_response(404, "NOT_FOUND", "Film introuvable")
 
+    db.films.delete_one({"_id": oid})
     db.suivis.delete_many({"film_id": oid})
+    record_audit(
+        db,
+        evenement=FILM_DELETE,
+        resultat=RESULT_SUCCESS,
+        acteur_id=g.current_user["_id"],
+        cible={"film_id": str(oid), "titre": existing.get("titre")},
+    )
     return ("", 204)
 
 

@@ -7,11 +7,21 @@ from collections import Counter
 from bson import ObjectId
 from flask import Blueprint, g, jsonify, request
 
-from app.auth import require_auth
+from app.audit import PASSWORD_CHANGE, RESULT_SUCCESS, record_audit
+from app.auth import require_auth, require_role
 from app.db import get_db
 from app.errors import error_response
 from app.security import hash_password, utc_now, verify_password
 from app.serializers import serialize_utilisateur
+from app.totp_service import (
+    TotpConfigError,
+    decrypt_secret,
+    encrypt_secret,
+    generate_secret,
+    provisioning_uri,
+    qr_svg,
+    verify_code,
+)
 from app.validation import validate_compte_suppression, validate_mot_de_passe_change
 
 bp = Blueprint("moi", __name__, url_prefix="/api/v1")
@@ -139,6 +149,13 @@ def change_password():
             "_id": {"$ne": g.current_session["_id"]},
         }
     )
+    record_audit(
+        db,
+        evenement=PASSWORD_CHANGE,
+        resultat=RESULT_SUCCESS,
+        acteur_id=user["_id"],
+        cible={"utilisateur_id": str(user["_id"]), "email": user.get("email")},
+    )
     return ("", 204)
 
 
@@ -152,6 +169,93 @@ def export_rgpd():
             "suivis": _suivi_items_for_user(db, g.current_user["_id"]),
         }
     ), 200
+
+
+@bp.post("/moi/totp/enrolement")
+@require_role("admin")
+def totp_enrolement():
+    """Start TOTP enrollment: store pending secret, return otpauth URI + SVG QR."""
+    db = get_db()
+    user = g.current_user
+    try:
+        secret = generate_secret()
+        enc = encrypt_secret(secret)
+    except TotpConfigError:
+        return error_response(503, "TOTP_UNAVAILABLE", "Configuration TOTP indisponible")
+
+    uri = provisioning_uri(secret, user["email"])
+    db.utilisateurs.update_one(
+        {"_id": user["_id"]},
+        {
+            "$set": {
+                "totp_pending_secret_enc": enc,
+                "modifie_le": utc_now(),
+            }
+        },
+    )
+    return jsonify({"uri": uri, "qr_svg": qr_svg(uri)}), 200
+
+
+@bp.post("/moi/totp/activation")
+@require_role("admin")
+def totp_activation():
+    """Confirm enrollment with a TOTP code; promotes pending secret to active."""
+    payload, err = _require_json_object()
+    if err is not None:
+        return err
+
+    allowed = {"code"}
+    unknown = set(payload.keys()) - allowed
+    if unknown:
+        return error_response(
+            422,
+            "VALIDATION_ERROR",
+            "Champs non autorisés",
+            details=[{"field": name, "issue": "unknown"} for name in sorted(unknown)],
+        )
+
+    code = payload.get("code")
+    if not isinstance(code, str) or not code.strip():
+        return error_response(
+            422,
+            "VALIDATION_ERROR",
+            "Validation échouée",
+            details=[{"field": "code", "issue": "required"}],
+        )
+
+    db = get_db()
+    user = db.utilisateurs.find_one({"_id": g.current_user["_id"]})
+    pending = (user or {}).get("totp_pending_secret_enc")
+    if not pending:
+        return error_response(
+            409,
+            "CONFLICT",
+            "Aucun enrôlement TOTP en cours",
+        )
+
+    try:
+        secret = decrypt_secret(pending)
+    except TotpConfigError:
+        return error_response(503, "TOTP_UNAVAILABLE", "Configuration TOTP indisponible")
+
+    ok, _ = verify_code(secret, code.strip())
+    if not ok:
+        return error_response(401, "INVALID_TOTP", "Code TOTP invalide")
+
+    # Do not set totp_last_window here: the same code may still be needed
+    # for the first MFA login within the current 30s window.
+    db.utilisateurs.update_one(
+        {"_id": user["_id"]},
+        {
+            "$set": {
+                "totp_secret_enc": pending,
+                "totp_actif": True,
+                "modifie_le": utc_now(),
+            },
+            "$unset": {"totp_pending_secret_enc": ""},
+        },
+    )
+    return ("", 204)
 
 
 @bp.delete("/moi")

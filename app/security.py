@@ -12,6 +12,7 @@ from argon2.exceptions import InvalidHashError, VerifyMismatchError
 _password_hasher = PasswordHasher()
 
 SESSION_TTL = timedelta(hours=8)
+MFA_TTL = timedelta(minutes=5)
 
 
 def hash_password(password: str) -> str:
@@ -36,6 +37,11 @@ def hash_token(token: str) -> str:
 def session_expiry(now: datetime | None = None) -> datetime:
     base = now or datetime.now(UTC)
     return base + SESSION_TTL
+
+
+def mfa_expiry(now: datetime | None = None) -> datetime:
+    base = now or datetime.now(UTC)
+    return base + MFA_TTL
 
 
 def utc_now() -> datetime:

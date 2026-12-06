@@ -384,6 +384,48 @@ components:
           type: string
           minLength: 12
           writeOnly: true
+    AuditEvenement:
+      type: object
+      required:
+      - id
+      - date
+      - evenement
+      - resultat
+      properties:
+        id: *id012
+        date:
+          type: string
+          format: date-time
+        evenement:
+          type: string
+          enum:
+          - login_success
+          - login_failure
+          - logout
+          - totp_failure
+          - password_change
+          - user_create
+          - user_update
+          - user_deactivate
+          - film_create
+          - film_delete
+        acteur_id:
+          type:
+          - string
+          - 'null'
+          pattern: ^[0-9a-fA-F]{24}$
+        cible:
+          description: Contexte non secret (email normalisé, ids, titre…)
+          nullable: true
+        ip_source:
+          type:
+          - string
+          - 'null'
+        resultat:
+          type: string
+          enum:
+          - success
+          - failure
     Support:
       type: object
       required:
@@ -488,6 +530,7 @@ components:
       - nom_affiche
       - role
       - actif
+      - totp_actif
       properties:
         id: *id012
         email:
@@ -502,6 +545,9 @@ components:
           - user
         actif:
           type: boolean
+        totp_actif:
+          type: boolean
+          description: True si le TOTP est activé (admins)
     UtilisateurCreate:
       type: object
       additionalProperties: false
@@ -562,6 +608,55 @@ components:
           format: date-time
         utilisateur:
           $ref: '#/components/schemas/Utilisateur'
+    LoginMfaRequired:
+      type: object
+      required:
+      - mfa_requis
+      - mfa_jeton
+      additionalProperties: false
+      properties:
+        mfa_requis:
+          type: boolean
+          const: true
+        mfa_jeton:
+          type: string
+          description: Jeton MFA opaque valable 5 minutes, sans droit
+          writeOnly: false
+    TotpVerify:
+      type: object
+      required:
+      - mfa_jeton
+      - code
+      additionalProperties: false
+      properties:
+        mfa_jeton:
+          type: string
+        code:
+          type: string
+          description: Code TOTP à 6 chiffres
+          pattern: '^[0-9]{6}$'
+    TotpActivation:
+      type: object
+      required:
+      - code
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          pattern: '^[0-9]{6}$'
+    TotpEnrolementResult:
+      type: object
+      required:
+      - uri
+      - qr_svg
+      additionalProperties: false
+      properties:
+        uri:
+          type: string
+          description: URI otpauth:// pour l'application d'authentification
+        qr_svg:
+          type: string
+          description: QR code SVG (ne contient pas le secret en clair hors URI)
     HealthStatus:
       type: object
       required:
@@ -651,11 +746,13 @@ paths:
       x-required-role: anonymous
       responses:
         '200':
-          description: OK
+          description: Session créée, ou défi MFA si TOTP actif
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/LoginResult'
+                oneOf:
+                - $ref: '#/components/schemas/LoginResult'
+                - $ref: '#/components/schemas/LoginMfaRequired'
         '400':
           description: Paramètres invalides
           content:
@@ -686,6 +783,50 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/Login'
+      security: []
+  /api/v1/auth/totp:
+    post:
+      summary: Valider le code TOTP après login MFA
+      x-required-role: anonymous
+      tags:
+      - Authentification
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TotpVerify'
+      responses:
+        '200':
+          description: Session créée
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResult'
+        '401':
+          description: Jeton MFA ou code TOTP invalide
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '415':
+          description: Content-Type incorrect
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '422':
+          description: Validation échouée
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '503':
+          description: Configuration TOTP indisponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
       security: []
   /api/v1/auth/me:
     get:
@@ -1252,6 +1393,85 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
+  /api/v1/admin/journal:
+    get:
+      tags:
+      - Administration
+      summary: Journal d'audit de sécurité (TTL 90 jours)
+      x-required-role: admin
+      parameters:
+      - name: evenement
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - login_success
+          - login_failure
+          - logout
+          - totp_failure
+          - password_change
+          - user_create
+          - user_update
+          - user_deactivate
+          - film_create
+          - film_delete
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                - pagination
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuditEvenement'
+                  pagination:
+                    type: object
+                    required:
+                    - page
+                    - limit
+                    - total
+                    - pages
+                    properties:
+                      page:
+                        type: integer
+                      limit:
+                        type: integer
+                      total:
+                        type: integer
+                      pages:
+                        type: integer
+        '400':
+          description: Paramètres invalides
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '401':
+          description: Non authentifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '403':
+          description: Rôle insuffisant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
   /api/v1/admin/export/films:
     get:
       tags:
@@ -1457,6 +1677,88 @@ paths:
         required: true
         schema: *id012
       description: Rôle admin obligatoire ; un user authentifié reçoit 403.
+  /api/v1/moi/totp/enrolement:
+    post:
+      tags:
+      - Espace personnel
+      summary: Démarrer l'enrôlement TOTP (admin) — URI + QR SVG
+      x-required-role: admin
+      responses:
+        '200':
+          description: Secret en attente d'activation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TotpEnrolementResult'
+        '401':
+          description: Non authentifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '403':
+          description: Réservé aux admins
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '503':
+          description: Configuration TOTP indisponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+  /api/v1/moi/totp/activation:
+    post:
+      tags:
+      - Espace personnel
+      summary: Activer le TOTP avec un code de confirmation
+      x-required-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TotpActivation'
+      responses:
+        '204':
+          description: TOTP activé
+        '401':
+          description: Non authentifié ou code invalide
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '403':
+          description: Réservé aux admins
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '409':
+          description: Aucun enrôlement en cours
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '415':
+          description: Content-Type incorrect
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '422':
+          description: Validation échouée
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '503':
+          description: Configuration TOTP indisponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
   /api/v1/moi/suivis:
     get:
       tags:

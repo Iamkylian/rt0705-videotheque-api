@@ -144,7 +144,7 @@ echo
 iptables -L DOCKER-USER -n -v --line-numbers | sed -n '1,20p' || true
 echo
 echo "Verify:"
-echo "  From frontend (${FRONTEND_IP}): curl -sS http://10.11.14.76:${API_PORT}/health"
+echo "  From frontend (${FRONTEND_IP}): curl -sS --cacert /path/to/lab-ca.crt https://10.11.14.76:${API_PORT}/health"
 echo "  From another host: should fail / time out"
 echo "  SSH must still work: ssh rt0705-backend"
 echo

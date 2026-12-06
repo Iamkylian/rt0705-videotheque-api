@@ -6,9 +6,17 @@ import re
 
 from bson import ObjectId
 from bson.errors import InvalidId
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, g, jsonify, request
 from pymongo.errors import DuplicateKeyError
 
+from app.audit import (
+    PASSWORD_CHANGE,
+    RESULT_SUCCESS,
+    USER_CREATE,
+    USER_DEACTIVATE,
+    USER_UPDATE,
+    record_audit,
+)
 from app.auth import require_role
 from app.db import get_db
 from app.errors import error_response
@@ -95,6 +103,16 @@ def create_user():
         )
 
     created = db.utilisateurs.find_one({"_id": result.inserted_id})
+    record_audit(
+        db,
+        evenement=USER_CREATE,
+        resultat=RESULT_SUCCESS,
+        acteur_id=g.current_user["_id"],
+        cible={
+            "utilisateur_id": str(created["_id"]),
+            "email": created.get("email"),
+        },
+    )
     response = jsonify(serialize_utilisateur(created))
     response.status_code = 201
     response.headers["Location"] = f"/api/v1/admin/utilisateurs/{created['_id']}"
@@ -134,9 +152,25 @@ def patch_user(user_id: str):
             "Impossible de désactiver un compte administrateur",
         )
 
+    event = (
+        USER_DEACTIVATE
+        if updates.get("actif") is False
+        else USER_UPDATE
+    )
     updates["modifie_le"] = utc_now()
     db.utilisateurs.update_one({"_id": oid}, {"$set": updates})
     updated = db.utilisateurs.find_one({"_id": oid})
+    record_audit(
+        db,
+        evenement=event,
+        resultat=RESULT_SUCCESS,
+        acteur_id=g.current_user["_id"],
+        cible={
+            "utilisateur_id": str(oid),
+            "email": updated.get("email"),
+            "changes": sorted(k for k in updates if k != "modifie_le"),
+        },
+    )
     return jsonify(serialize_utilisateur(updated)), 200
 
 
@@ -175,4 +209,15 @@ def reset_password(user_id: str):
         },
     )
     db.sessions.delete_many({"utilisateur_id": oid})
+    record_audit(
+        db,
+        evenement=PASSWORD_CHANGE,
+        resultat=RESULT_SUCCESS,
+        acteur_id=g.current_user["_id"],
+        cible={
+            "utilisateur_id": str(oid),
+            "email": user.get("email"),
+            "by_admin": True,
+        },
+    )
     return ("", 204)

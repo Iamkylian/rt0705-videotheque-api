@@ -7,13 +7,15 @@ BACKEND_HOST="${BACKEND_HOST:-rt0705-backend}"
 FRONTEND_HOST="${FRONTEND_HOST:-rt0705-frontend}"
 BACKEND_DIR="${BACKEND_DIR:-~/projects/rt0705-videotheque-api}"
 FRONTEND_DIR="${FRONTEND_DIR:-~/projects/rt0705-videotheque-serveur}"
+# CA path on the backend host (used by curl --cacert over SSH).
+BACKEND_CA="${BACKEND_CA:-${BACKEND_DIR}/certs/lab-ca.crt}"
 
 echo "==> Starting backend on ${BACKEND_HOST}"
 ssh -t "${BACKEND_HOST}" "cd ${BACKEND_DIR} && sudo docker compose up -d --build"
 
-echo "==> Waiting for API /health"
+echo "==> Waiting for API /health (HTTPS)"
 for i in $(seq 1 30); do
-  if ssh "${BACKEND_HOST}" "curl -sf http://127.0.0.1:5000/health >/dev/null"; then
+  if ssh "${BACKEND_HOST}" "curl -sf --cacert ${BACKEND_CA} https://127.0.0.1:5000/health >/dev/null"; then
     echo "API is up"
     break
   fi
@@ -41,5 +43,5 @@ for i in $(seq 1 30); do
 done
 
 echo "Stack ready:"
-echo "  API  http://10.11.14.76:5000/health"
+echo "  API  https://10.11.14.76:5000/health  (curl --cacert certs/lab-ca.crt)"
 echo "  WEB  http://10.11.14.77:8080/"

@@ -125,6 +125,6 @@ echo
 iptables -L DOCKER-USER -n -v --line-numbers | sed -n '1,25p' || true
 echo
 echo "Test from your PC:"
-echo "  curl -sS http://10.11.14.76:${API_PORT}/health"
+echo "  curl -sS --cacert certs/lab-ca.crt https://10.11.14.76:${API_PORT}/health"
 echo "Restore frontend-only later:"
 echo "  sudo $(dirname "$0")/restore_api_firewall.sh"
