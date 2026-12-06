@@ -10,8 +10,9 @@ from pymongo.database import Database
 
 from app.security import utc_now
 
-# Retention: 90 days (MongoDB TTL on `date`).
-AUDIT_TTL_SECONDS = 90 * 24 * 60 * 60
+# Retention: 180 days (MongoDB TTL on `date`).
+# Aligns with CNIL recommendation n° 2021-122 (security logs: 6 months to 1 year).
+AUDIT_TTL_SECONDS = 180 * 24 * 60 * 60
 JOURNAL_PAGE_SIZE = 20
 
 # Event codes (English values; JSON field name `evenement` stays French per PLAN).

@@ -16,6 +16,55 @@ def get_db() -> Database:
     return g.db
 
 
+def _ensure_audit_ttl_index(db: Database) -> None:
+    """Create or update the audit TTL index (create_index does not change TTL)."""
+    try:
+        existing = None
+        for index in db.audit.list_indexes():
+            if index.get("name") == "ttl_audit_date":
+                existing = index
+                break
+        if existing is None:
+            db.audit.create_index(
+                "date",
+                expireAfterSeconds=AUDIT_TTL_SECONDS,
+                name="ttl_audit_date",
+            )
+            return
+        current = existing.get("expireAfterSeconds")
+        if current == AUDIT_TTL_SECONDS:
+            return
+        # create_index ignores a new expireAfterSeconds on an existing name.
+        try:
+            db.command(
+                {
+                    "collMod": "audit",
+                    "index": {
+                        "name": "ttl_audit_date",
+                        "expireAfterSeconds": AUDIT_TTL_SECONDS,
+                    },
+                }
+            )
+            return
+        except (OperationFailure, TypeError, NotImplementedError):
+            # App user may lack collMod; drop + recreate (needs dropIndex).
+            try:
+                db.audit.drop_index("ttl_audit_date")
+            except (OperationFailure, TypeError, NotImplementedError):
+                pass
+            db.audit.create_index(
+                "date",
+                expireAfterSeconds=AUDIT_TTL_SECONDS,
+                name="ttl_audit_date",
+            )
+    except (OperationFailure, TypeError, NotImplementedError, AttributeError):
+        # mongomock / servers without TTL: non-TTL date index for queries.
+        try:
+            db.audit.create_index([("date", DESCENDING)], name="idx_audit_date")
+        except (OperationFailure, TypeError, NotImplementedError):
+            pass
+
+
 def ensure_indexes(db: Database) -> None:
     db.utilisateurs.create_index("email", unique=True, name="uniq_email")
     db.suivis.create_index(
@@ -38,15 +87,7 @@ def ensure_indexes(db: Database) -> None:
     db.films.create_index("genres", name="idx_genres")
 
     db.audit.create_index("evenement", name="idx_audit_evenement")
-    try:
-        db.audit.create_index(
-            "date",
-            expireAfterSeconds=AUDIT_TTL_SECONDS,
-            name="ttl_audit_date",
-        )
-    except (OperationFailure, TypeError, NotImplementedError):
-        # mongomock may not support TTL indexes
-        db.audit.create_index([("date", DESCENDING)], name="idx_audit_date")
+    _ensure_audit_ttl_index(db)
 
     db.mfa_challenges.create_index("jeton_hash", unique=True, name="uniq_mfa_jeton_hash")
     try:
