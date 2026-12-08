@@ -48,6 +48,21 @@ curl -sS --cacert certs/lab-ca.crt --cert certs/frontend.crt --key certs/fronten
 curl -sS --cacert certs/lab-ca.crt https://10.11.14.77/health
 ```
 
+## Documentation API (Swagger)
+
+Swagger UI is **hosted by the frontend** at `/admin/api-docs` (the browser never talks to
+the API: firewall + mTLS). The API only serves the raw contract:
+
+```bash
+# Admin Bearer token required
+curl -sS --cacert certs/lab-ca.crt --cert certs/frontend.crt --key certs/frontend.key \
+  -H "Authorization: Bearer $TOKEN" \
+  https://127.0.0.1:5000/api/v1/openapi.yaml
+```
+
+After changing `docs/openapi.yaml`, copy it to the frontend repo as the local (untracked)
+contract file: `rt0705-videotheque-serveur/docs/contract/openapi.yaml`.
+
 ## Smoke test
 
 Live HTTPS + mTLS check of the **running** API (`scripts/smoke_api.py`, stdlib only).

@@ -9,6 +9,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
+COPY docs/openapi.yaml ./docs/openapi.yaml
 
 
 FROM base AS test

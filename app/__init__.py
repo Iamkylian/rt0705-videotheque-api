@@ -13,6 +13,7 @@ from app.db import ensure_indexes
 from app.routes.admin import bp as admin_bp
 from app.routes.admin_users import bp as admin_users_bp
 from app.routes.auth import bp as auth_bp
+from app.routes.docs import bp as docs_bp
 from app.routes.films import bp as films_bp
 from app.routes.moi import bp as moi_bp
 from app.routes.tmdb import bp as tmdb_bp
@@ -37,6 +38,7 @@ def create_app(config: type[Config] | None = None) -> Flask:
     app.register_blueprint(admin_users_bp)
     app.register_blueprint(moi_bp)
     app.register_blueprint(tmdb_bp)
+    app.register_blueprint(docs_bp)
 
     @app.get("/health")
     def health():

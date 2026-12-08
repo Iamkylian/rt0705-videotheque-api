@@ -22,6 +22,7 @@ tags:
 - name: Administration
 - name: Espace personnel
 - name: TMDB
+- name: Documentation
 components:
   securitySchemes:
     bearerAuth:
@@ -686,6 +687,22 @@ components:
           type: string
           description: SHA Git de l'image déployée (ENV GIT_SHA), `dev` en local
           example: dev
+    ApiRoot:
+      type: object
+      required:
+      - name
+      - version
+      - status
+      properties:
+        name:
+          type: string
+          example: RT0705 Videotheque API
+        version:
+          type: string
+          example: v1
+        status:
+          type: string
+          example: api-core-ready
     Erreur:
       type: object
       required:
@@ -744,6 +761,51 @@ components:
           items:
             $ref: '#/components/schemas/Utilisateur'
 paths:
+  /api/v1:
+    get:
+      tags:
+      - Documentation
+      summary: Racine de l'API versionnée
+      x-required-role: anonymous
+      responses:
+        '200':
+          description: Métadonnées minimales de l'API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiRoot'
+      security: []
+  /api/v1/openapi.yaml:
+    get:
+      tags:
+      - Documentation
+      summary: Spécification OpenAPI (YAML) pour Swagger UI côté frontend
+      x-required-role: admin
+      responses:
+        '200':
+          description: Document OpenAPI 3.1
+          content:
+            application/yaml:
+              schema:
+                type: string
+        '401':
+          description: Non authentifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '403':
+          description: Rôle insuffisant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '503':
+          description: Fichier de spécification indisponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
   /api/v1/auth/login:
     post:
       summary: Se connecter avec email et mot de passe
