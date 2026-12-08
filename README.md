@@ -47,3 +47,26 @@ curl -sS --cacert certs/lab-ca.crt --cert certs/frontend.crt --key certs/fronten
 # Frontend nginx (server cert web.crt — never use -k)
 curl -sS --cacert certs/lab-ca.crt https://10.11.14.77/health
 ```
+
+## Smoke test
+
+Live HTTPS + mTLS check of the **running** API (`scripts/smoke_api.py`, stdlib only).
+Never pass the admin password on the CLI (use `SMOKE_ADMIN_PASSWORD` or an interactive prompt).
+TLS verification is always on (no `-k` / insecure mode).
+
+```bash
+# VM backend (from this repo)
+python3 scripts/smoke_api.py --admin-email admin@example.com
+# optional: SMOKE_ADMIN_PASSWORD='…' python3 scripts/smoke_api.py --admin-email …
+
+# VM frontend (certs live under the serveur repo)
+cd ~/projects/rt0705-videotheque-serveur
+python3 ~/projects/rt0705-videotheque-api/scripts/smoke_api.py \
+  --base-url https://10.11.14.76:5000 \
+  --cacert certs/lab-ca.crt \
+  --cert certs/frontend.crt \
+  --key certs/frontend.key \
+  --admin-email admin@example.com
+```
+
+Add `--tmdb` to exercise `GET /api/v1/tmdb/recherche` (external dependency). Use `--no-color` in CI logs.
