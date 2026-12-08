@@ -33,10 +33,20 @@ jobs:
       - name: pip-audit
         run: pip-audit -r requirements.txt
 
-      - name: Gitleaks
-        uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Gitleaks (full history)
+        run: |
+          docker run --rm -v "$PWD":/repo ghcr.io/gitleaks/gitleaks:v8.24.3 \
+            detect --source /repo --redact -v
+
+      - name: Block private key material
+        run: |
+          tracked="$(git ls-files 'certs/' '*.key' '*.pem' '*.p12' || true)"
+          if [ -n "$tracked" ]; then
+            echo "::error::Private key / cert material must not be tracked by Git:"
+            echo "$tracked"
+            exit 1
+          fi
+          echo "OK: no certs/, *.key, *.pem or *.p12 in the Git index."
 
   test:
     name: Test
