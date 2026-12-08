@@ -1,120 +1,210 @@
 # 02 — MongoDB : modèle logique, documents et index
 
-Base : `videotheque`. **Quatre collections** : `films`, `utilisateurs`,
-`suivis`, `sessions`. Les identifiants de document sont des ObjectId MongoDB,
-transformés en chaînes dans les réponses JSON. Les secrets ne sont jamais sérialisés.
+Base applicative : `videotheque` (variable `MONGO_DB_NAME`). Identifiants de document :
+ObjectId MongoDB, exposés en chaînes hexadécimales 24 caractères dans le JSON public
+(`app/serializers.py`). Les secrets (`password_hash`, secrets TOTP, jetons bruts) ne sont
+jamais sérialisés.
 
-## Relations
-```mermaid
-erDiagram
-  UTILISATEUR ||--o{ SUIVI : renseigne
-  FILM ||--o{ SUIVI : concerne
-  FILM ||--|{ SUPPORT : contient
-  UTILISATEUR ||--o{ SESSION : ouvre
-```
-Le support est **intégré** au document Film. Une paire
-`(utilisateur_id, film_id)` possède **au plus un** document Suivi.
-Un même Film peut donc avoir des suivis différents selon les comptes.
+**Six collections** : `utilisateurs`, `films`, `suivis`, `sessions`, `mfa_challenges`, `audit`.
 
-## Film : collection `films`
-| Champ | Type | Règles |
+## Accès et exposition réseau
+
+- Utilisateur applicatif créé à l’init (`mongo/init/01_create_app_user.sh`) avec le rôle
+  MongoDB `readWrite` sur la base `videotheque` (variables `MONGO_APP_USERNAME` /
+  `MONGO_APP_PASSWORD`).
+- Le service Compose `mongodb` **ne publie pas** le port `27017` sur l’hôte
+  (`docker-compose.yml`, commentaire explicite) : accès uniquement via le réseau Docker
+  `rt0705-backend-net`.
+
+## Justification embedding vs référence
+
+| Entité | Modélisation | Justification (code / DECISIONS) |
 |---|---|---|
-| `_id` | ObjectId | Généré, exposé en `id` string |
-| `titre` | String | 1..200 caractères, obligatoire |
-| `realisateur` | String/null | null ou 1..120 caractères |
-| `annee` | Integer | 1888..année UTC actuelle + 2 |
-| `genres` | Array[String] | 0..8 genres uniques, non vides (max 40 caractères) |
-| `duree_minutes` | Integer/null | null ou 1..600 |
-| `synopsis` | String/null | null ou max 2000 caractères |
-| `affiche_url` | String/null | null ou URL HTTPS, max 2048 |
-| `supports` | Array[Support] | 1..20 supports, obligatoire |
-| `cree_le`, `modifie_le` | DateTime UTC | Générés serveur |
+| Supports | Sous-documents du film (`supports[]`) | Pas d’existence autonome ; au moins un support par film (D12) |
+| Suivis | Collection `suivis` séparée | Suivi **privé** par utilisateur ; unique `(utilisateur_id, film_id)` (D11) |
+| Sessions / MFA / audit | Collections dédiées | TTL et cycle de vie distincts du catalogue |
 
-**Attention : `vu` et `note` n'appartiennent plus au Film.** En réponse à un client
-authentifié, l'API peut enrichir les films avec `mon_suivi` (voir plus bas),
-mais ces données ne sont pas stockées dans la collection `films`.
+---
 
-## Support : sous-document dans Film
-| Champ | Type | Règles |
-|---|---|---|
-| `id` | String UUID v4 | Généré serveur |
-| `type` | Enum | `physique` / `numerique` |
-| `format` | Enum | Physique : DVD, Blu-ray, Blu-ray 4K, VHS, Autre ; numérique : MP4, MKV, AVI, Autre |
-| `emplacement` | String | 1..255 caractères, référence textuelle |
+## Collection `utilisateurs`
 
-## Utilisateur : collection `utilisateurs`
-| Champ | Type | Règles |
-|---|---|---|
-| `_id` | ObjectId | Généré serveur |
-| `email` | String | Obligatoire, normalisé en minuscules, **index unique** |
-| `nom_affiche` | String | 1..80 caractères |
-| `role` | Enum | `admin` ou `user` ; la création web crée uniquement `user` |
-| `password_hash` | String | Dérivé Argon2id ; jamais retourné par l'API |
-| `actif` | Boolean | true par défaut, false = connexion interdite |
-| `cree_le`, `modifie_le` | DateTime UTC | Générés serveur |
+| Champ | Type | Contraintes / notes | Origine |
+|---|---|---|---|
+| `_id` | ObjectId | Généré MongoDB | insert |
+| `email` | string | Normalisé lower ; unique | validation create |
+| `nom_affiche` | string | 1–80 caractères | validation |
+| `role` | string | `admin` ou `user` | CLI / create (toujours `user` via API) |
+| `password_hash` | string | Argon2id ; jamais exposé | `app/security.py` |
+| `actif` | bool | Défaut `true` | patch utilisateurs |
+| `cree_le` / `modifie_le` | datetime UTC | | routes |
+| `totp_actif` | bool | Défaut `false` ; exposé en JSON | serializers |
+| `totp_secret_enc` | string | Fernet ; jamais exposé | totp activation |
+| `totp_pending_secret_enc` | string | Enrôlement en cours | totp enrôlement |
+| `totp_last_window` | int | Anti-rejeu TOTP | auth/totp |
 
-La toute première identité `admin` est provisionnée par un script CLI sécurisé
-avec secret fourni hors Git. Une désactivation de compte invalide ses accès,
-même si une session n'a pas encore expiré.
+Exemple (sans secret réel) :
 
-## Suivi : collection `suivis`
-| Champ | Type | Règles |
-|---|---|---|
-| `_id` | ObjectId | Généré serveur |
-| `utilisateur_id` | ObjectId | Référence à `utilisateurs._id` |
-| `film_id` | ObjectId | Référence à `films._id` |
-| `vu` | Boolean | false par défaut si aucun suivi n'existe |
-| `note` | Integer/null | null ou 1..5 ; note non nulle seulement si vu=true |
-| `modifie_le` | DateTime UTC | Généré serveur |
-
-L'absence de document `suivis` pour une paire équivaut à
-`{"vu":false,"note":null}`. Au retour de `vu=true` à `vu=false`, la note
-est remise à `null`. Les utilisateurs n'envoient **jamais** `utilisateur_id`
-dans les routes de suivi : l'API le déduit de la session authentifiée.
-
-## Session : collection `sessions`
-| Champ | Type | Règles |
-|---|---|---|
-| `_id` | ObjectId | Généré serveur |
-| `utilisateur_id` | ObjectId | Lien au propriétaire |
-| `token_hash` | String | SHA-256 du jeton aléatoire opaque ; **unique**, pas le jeton en clair |
-| `expire_le` | DateTime UTC | Expiration à 8 heures, TTL MongoDB |
-| `cree_le` | DateTime UTC | Généré serveur |
-
-Au `POST /auth/login`, l'API crée un jeton de session cryptographiquement aléatoire,
-stocke seulement son empreinte (`token_hash`) et le renvoie **une seule fois**.
-Sur les autres appels, elle vérifie le header `Authorization: Bearer <jeton>`,
-la présence du `token_hash`, `expire_le` et l'état `actif` de l'utilisateur.
-Au logout, la session est supprimée. Les nettoyages TTL MongoDB pouvant être
-asynchrones, la vérification d'expiration est **impérative** à chaque requête.
-
-## Exemple de représentation API (film connecté)
 ```json
 {
-  "id": "507f1f77bcf86cd799439011",
-  "titre": "Inception",
-  "realisateur": "Christopher Nolan",
-  "annee": 2010,
-  "genres": ["Science-fiction", "Thriller"],
-  "duree_minutes": 148,
-  "synopsis": "Un spécialiste infiltre les rêves.",
-  "affiche_url": null,
-  "supports": [
-    {"id": "d6dd8f7e-1538-4c49-ae57-c3047c978d95", "type": "physique", "format": "Blu-ray", "emplacement": "Étagère A2"}
-  ],
-  "cree_le": "2026-11-09T10:00:00Z",
-  "modifie_le": "2026-11-09T10:00:00Z",
-  "mon_suivi": {"vu": true, "note": 5}
+  "_id": "ObjectId(\"…\")",
+  "email": "user@example.test",
+  "nom_affiche": "Alice",
+  "role": "user",
+  "password_hash": "<argon2id-hash>",
+  "actif": true,
+  "totp_actif": false,
+  "cree_le": "2026-12-06T10:00:00Z",
+  "modifie_le": "2026-12-06T10:00:00Z"
 }
 ```
-Pour un autre utilisateur, **le même film** pourrait avoir
-`"mon_suivi":{"vu":false,"note":null}`.
 
-## Index et intégrité
-- `utilisateurs.email`: unique.
-- `suivis`: index composé unique `(utilisateur_id, film_id)`.
-- `sessions.token_hash`: unique, `sessions.expire_le`: TTL (`expireAfterSeconds=0`).
-- `films`: index `titre`, `annee`, `genres` ; recherche à cadrer avec filtres métier.
-- Suppression d'un film : supprimer aussi ses entrées `suivis` ; même stratégie
-  transactionnelle ou suppression cohérente documentée avec test de non-régression.
-- `utilisateurs` désactivés, pas supprimés en V2 : éviter les références orphelines.
+## Collection `films`
+
+| Champ | Type | Contraintes | Origine |
+|---|---|---|---|
+| `titre` | string | 1–200 | validation film |
+| `annee` | int | 1888 … année UTC + 2 | validation |
+| `realisateur` | string\|null | 1–120 si présent | validation |
+| `genres` | string[] | ≤ 8, uniques, 1–40 car. | validation |
+| `duree_minutes` | int\|null | 1–600 | validation |
+| `synopsis` | string\|null | ≤ 2000 | validation |
+| `affiche_url` / `backdrop_url` | string\|null | `https://`, ≤ 2048 | validation |
+| `tmdb_id` | int\|null | ≥ 1 | validation / TMDB |
+| `bande_annonce_youtube` | string\|null | 11 car. YouTube | validation |
+| `supports` | object[] | 1–20 ; voir ci-dessous | validation |
+| `cree_le` / `modifie_le` | datetime UTC | | routes |
+
+### Supports embarqués
+
+| Champ | Contraintes |
+|---|---|
+| `id` | UUID v4 (string), généré serveur |
+| `type` | `physique` \| `numerique` |
+| `format` | physique : `DVD`, `Blu-ray`, `Blu-ray 4K`, `VHS`, `Autre` ; numérique : `MP4`, `MKV`, `AVI`, `Autre` |
+| `emplacement` | string 1–255 |
+
+Exemple film (extrait) :
+
+```json
+{
+  "titre": "Inception",
+  "annee": 2010,
+  "genres": ["Science-fiction"],
+  "supports": [
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "type": "physique",
+      "format": "Blu-ray",
+      "emplacement": "Étagère A2"
+    }
+  ],
+  "tmdb_id": 27205,
+  "cree_le": "2026-12-06T10:00:00Z",
+  "modifie_le": "2026-12-06T10:00:00Z"
+}
+```
+
+## Collection `suivis`
+
+| Champ | Type | Notes |
+|---|---|---|
+| `utilisateur_id` | ObjectId | |
+| `film_id` | ObjectId | |
+| `vu` | bool | |
+| `note` | int\|null | 1–5 ; exige `vu=true` |
+| `modifie_le` | datetime UTC | |
+
+Unique composé `(utilisateur_id, film_id)`.
+
+```json
+{
+  "utilisateur_id": "ObjectId(\"…\")",
+  "film_id": "ObjectId(\"…\")",
+  "vu": true,
+  "note": 4,
+  "modifie_le": "2026-12-06T11:00:00Z"
+}
+```
+
+## Collection `sessions`
+
+| Champ | Type | Notes |
+|---|---|---|
+| `utilisateur_id` | ObjectId | |
+| `token_hash` | string | SHA-256 du jeton opaque ; unique |
+| `expire_le` | datetime | TTL MongoDB `expireAfterSeconds=0` ; durée applicative 8 h (`SESSION_TTL`) |
+| `cree_le` | datetime | |
+
+```json
+{
+  "utilisateur_id": "ObjectId(\"…\")",
+  "token_hash": "<sha256-hex>",
+  "expire_le": "2026-12-06T18:00:00Z",
+  "cree_le": "2026-12-06T10:00:00Z"
+}
+```
+
+## Collection `mfa_challenges`
+
+| Champ | Type | Notes |
+|---|---|---|
+| `jeton_hash` | string | SHA-256 du `mfa_jeton` ; unique |
+| `utilisateur_id` | ObjectId | |
+| `expire_le` | datetime | TTL ; durée applicative 5 min (`MFA_TTL`) |
+| `echecs` | int | Invalidation du jeton à ≥ 5 (`MFA_MAX_FAILURES`) |
+| `cree_le` | datetime | |
+
+```json
+{
+  "jeton_hash": "<sha256-hex>",
+  "utilisateur_id": "ObjectId(\"…\")",
+  "expire_le": "2026-12-06T10:05:00Z",
+  "echecs": 0,
+  "cree_le": "2026-12-06T10:00:00Z"
+}
+```
+
+## Collection `audit`
+
+| Champ | Type | Notes |
+|---|---|---|
+| `date` | datetime | TTL 180 jours (`AUDIT_TTL_SECONDS`) ; CNIL n° 2021-122 |
+| `evenement` | string | Codes anglais (`login_success`, `user_create`, …) — `app/audit.py` |
+| `acteur_id` | string\|null | Identifiant acteur (sérialisé) |
+| `cible` | object\|null | Métadonnées sans secret (email, film_id, …) |
+| `ip_source` | string\|null | `X-Forwarded-For` ou `remote_addr` |
+| `resultat` | string | `success` \| `failure` |
+
+Événements connus : `login_success`, `login_failure`, `logout`, `totp_failure`,
+`password_change`, `user_create`, `user_update`, `user_deactivate`, `film_create`,
+`film_delete`.
+
+```json
+{
+  "date": "2026-12-06T10:00:00Z",
+  "evenement": "login_success",
+  "acteur_id": "…",
+  "cible": {"email": "admin@example.test"},
+  "ip_source": "10.11.14.77",
+  "resultat": "success"
+}
+```
+
+---
+
+## Index (`app/db.py`)
+
+| Collection | Nom | Clés | Particularité |
+|---|---|---|---|
+| `utilisateurs` | `uniq_email` | `email` | unique |
+| `suivis` | `uniq_utilisateur_film` | `(utilisateur_id, film_id)` | unique |
+| `sessions` | `uniq_token_hash` | `token_hash` | unique |
+| `sessions` | `ttl_expire_le` | `expire_le` | TTL `expireAfterSeconds=0` (purge à date) |
+| `films` | `idx_titre`, `idx_annee`, `idx_genres` | champs homonymes | |
+| `audit` | `idx_audit_evenement` | `evenement` | |
+| `audit` | `ttl_audit_date` | `date` | TTL **180 jours** (`15552000` s) ; `collMod` si déjà créé |
+| `mfa_challenges` | `uniq_mfa_jeton_hash` | `jeton_hash` | unique |
+| `mfa_challenges` | `ttl_mfa_expire_le` | `expire_le` | TTL `expireAfterSeconds=0` |
+
+Sous mongomock / sans support TTL, le code retombe sur des index non TTL (`idx_expire_le`,
+`idx_audit_date`, `idx_mfa_expire_le`).

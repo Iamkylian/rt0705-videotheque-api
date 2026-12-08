@@ -1,87 +1,115 @@
 # rt0705-videotheque-api
 
-API Flask + MongoDB (tier données) — RT0705.
+API Flask + MongoDB (tier données) — projet universitaire RT0705.
+VM backend : `10.11.14.76`. Le frontend (autre dépôt / VM `10.11.14.77`) est le seul client
+HTTP de cette API.
+
+## Vue d’ensemble
+
+- Contrat : [`docs/openapi.yaml`](docs/openapi.yaml)
+- Décisions : [`docs/DECISIONS.md`](docs/DECISIONS.md) · Plan : [`docs/PLAN.md`](docs/PLAN.md)
+- Documentation détaillée :
+  - [01 Périmètre et rôles](docs/01_perimetre_roles.md)
+  - [02 Modèle MongoDB](docs/02_modele_mongodb.md)
+  - [03 Contrat REST](docs/03_contrat_rest.md)
+  - [04 Règles métier et sécurité](docs/04_regles_metier_securite.md)
+  - [05 Architecture et séquences](docs/05_architecture_sequences.md)
+  - [06 Plan de tests](docs/06_plan_tests.md)
+  - [07 Traçabilité](docs/07_tracabilite.md)
+  - [Sécurité (synthèse)](docs/SECURITE.md)
 
 ## Production (pull GHCR)
 
 ```bash
-# Once: sudo docker login ghcr.io -u <github-user>
-sudo ./scripts/deploy.sh latest          # or a full/short Git SHA
-sudo ./scripts/deploy.sh --rollback      # previous *SHA* (never the floating tag latest)
+# Une fois : sudo docker login ghcr.io -u <github-user>
+sudo ./scripts/deploy.sh <sha-complet>   # ou latest (enregistre quand même le SHA /health)
+sudo ./scripts/deploy.sh --rollback      # SHA précédent immuable uniquement
 ```
 
-`docker-compose.yml` uses `ghcr.io/iamkylian/rt0705-videotheque-api:${IMAGE_TAG:-latest}` (no local build, no `./app` mount). After a successful deploy, `.deployed_tag` stores the **full GIT_SHA** from `/health` (never `latest`).
+`docker-compose.yml` tire `ghcr.io/iamkylian/rt0705-videotheque-api:${IMAGE_TAG:-latest}`
+(sans build ni montage de code). `.deployed_tag` / `.previous_tag` stockent des SHA complets.
 
 ## Development (build + bind mounts)
 
-`sudo` clears prior env vars — put `GIT_SHA` **after** `sudo`:
+`sudo` efface l’environnement précédent — placer `GIT_SHA` **après** `sudo` :
 
 ```bash
-sudo GIT_SHA=$(git rev-parse HEAD) docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+sudo GIT_SHA=$(git rev-parse HEAD) docker compose \
+  -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 ```
 
 ## Certificates (lab CA)
 
-| File | Role |
+| Fichier | Rôle |
 |---|---|
-| `lab-ca.crt` | Trust store (curl `--cacert`, browsers) |
-| `api.crt` / `api.key` | Gunicorn server TLS |
-| `frontend.crt` / `frontend.key` | **mTLS client** (EKU clientAuth) — API calls from the web tier |
-| `web.crt` / `web.key` | **nginx server** TLS (EKU serverAuth, SAN `10.11.14.77`) — browsers |
+| `lab-ca.crt` | Ancre de confiance (`curl --cacert`, navigateurs) |
+| `api.crt` / `api.key` | TLS serveur Gunicorn |
+| `frontend.crt` / `frontend.key` | Client mTLS (EKU clientAuth) |
+| `web.crt` / `web.key` | TLS serveur nginx (côté frontend) |
 
 ```bash
 ./scripts/gen_lab_certs.sh
 ./scripts/gen_client_cert.sh
 ./scripts/gen_web_cert.sh
 ./scripts/copy_certs_to_frontend.sh
+./scripts/refresh_ca_trust.sh   # capath + CRL pour mTLS
 ```
 
-Private keys are generated mode `600`. Bind-mounted keys read by non-root containers may need `chmod 644` (lab) or `chown`/`640`+group on the host.
+Clés privées hors Git (`.gitignore`). Modes `600` / ajustements lab pour lecture conteneur
+non-root : voir scripts.
 
 ## Health
 
 ```bash
-# API (mTLS)
 curl -sS --cacert certs/lab-ca.crt --cert certs/frontend.crt --key certs/frontend.key \
   https://127.0.0.1:5000/health
-# Frontend nginx (server cert web.crt — never use -k)
-curl -sS --cacert certs/lab-ca.crt https://10.11.14.77/health
 ```
 
-## Documentation API (Swagger)
-
-Swagger UI is **hosted by the frontend** at `/admin/api-docs` (the browser never talks to
-the API: firewall + mTLS). The API only serves the raw contract:
-
-```bash
-# Admin Bearer token required
-curl -sS --cacert certs/lab-ca.crt --cert certs/frontend.crt --key certs/frontend.key \
-  -H "Authorization: Bearer $TOKEN" \
-  https://127.0.0.1:5000/api/v1/openapi.yaml
-```
-
-After changing `docs/openapi.yaml`, copy it to the frontend repo as the local (untracked)
-contract file: `rt0705-videotheque-serveur/docs/contract/openapi.yaml`.
+Réponse attendue : `status`, `mongodb`, `version` (`GIT_SHA`).
 
 ## Smoke test
 
-Live HTTPS + mTLS check of the **running** API (`scripts/smoke_api.py`, stdlib only).
-Never pass the admin password on the CLI (use `SMOKE_ADMIN_PASSWORD` or an interactive prompt).
-TLS verification is always on (no `-k` / insecure mode).
+Parcours live HTTPS + mTLS (`scripts/smoke_api.py`, bibliothèque standard uniquement).
+Mot de passe admin via `SMOKE_ADMIN_PASSWORD` ou `getpass` — jamais en argument CLI.
 
 ```bash
-# VM backend (from this repo)
-python3 scripts/smoke_api.py --admin-email admin@example.com
-# optional: SMOKE_ADMIN_PASSWORD='…' python3 scripts/smoke_api.py --admin-email …
+# VM backend
+SMOKE_ADMIN_PASSWORD='…' python3 scripts/smoke_api.py --admin-email admin@example.test
 
-# VM frontend (certs live under the serveur repo)
-cd ~/projects/rt0705-videotheque-serveur
+# Depuis la VM frontend (certs du dépôt serveur)
 python3 ~/projects/rt0705-videotheque-api/scripts/smoke_api.py \
   --base-url https://10.11.14.76:5000 \
-  --cacert certs/lab-ca.crt \
-  --cert certs/frontend.crt \
-  --key certs/frontend.key \
-  --admin-email admin@example.com
+  --cacert certs/lab-ca.crt --cert certs/frontend.crt --key certs/frontend.key \
+  --admin-email admin@example.test
 ```
 
-Add `--tmdb` to exercise `GET /api/v1/tmdb/recherche` (external dependency). Use `--no-color` in CI logs.
+Options : `--tmdb`, `--no-color`.
+
+## Documentation API (Swagger)
+
+Swagger UI est **hébergé par le frontend** (`/admin/api-docs`). L’API sert uniquement la
+spécification :
+
+```bash
+curl -sS --cacert certs/lab-ca.crt --cert certs/frontend.crt --key certs/frontend.key \
+  -H "Authorization: Bearer $TOKEN" \
+  https://127.0.0.1:5000/api/v1/openapi.yaml | head
+```
+
+Après modification du contrat, recopier `docs/openapi.yaml` vers
+`rt0705-videotheque-serveur/docs/contract/openapi.yaml` (fichier local, non poussé).
+
+## Tests et qualité
+
+```bash
+sudo docker build --target test -t rt0705-api-test . && sudo docker run --rm rt0705-api-test
+sudo docker run --rm -v "$PWD":/src -w /src python:3.12-slim sh -c \
+  "pip install -q ruff && ruff check ."
+```
+
+## Admin bootstrap
+
+```bash
+# Mot de passe : getpass, ou ADMIN_PASSWORD=… (jamais --password)
+sudo docker compose exec api python -m app.cli_create_admin --email admin@example.test
+```

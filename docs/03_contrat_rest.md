@@ -1,94 +1,107 @@
-# 03 — Contrat REST — V2 multi-utilisateur
+# 03 — Contrat REST
 
-Base : `/api/v1` ; JSON (UTF-8). Tous les endpoints métier sont authentifiés ;
-les endpoints d'administration sont autorisés uniquement au rôle `admin`.
-Identifiants films et comptes = ObjectId représentés par chaînes de 24 hexadécimaux.
-Identifiants supports = UUID v4 texte.
+Base URL (lab) : `https://10.11.14.76:5000`. Préfixe métier : `/api/v1`. JSON UTF-8 sauf
+`GET /api/v1/openapi.yaml` (`application/yaml`). Authentification : Bearer opaque
+(`Authorization: Bearer …`), schéma `bearerAuth` dans OpenAPI.
 
-## Authentification
-| Méthode | Route | Accès | Requête → Réponse |
-|---|---|---|---|
-| POST | `/api/v1/auth/login` | Anonyme | `email`, `mot_de_passe` → 200 `access_token`, `expire_le`, `utilisateur` |
-| GET | `/api/v1/auth/me` | Connecté | 200 utilisateur public |
-| POST | `/api/v1/auth/logout` | Connecté | 204 et révocation du jeton courant |
+**Source de vérité** : `docs/openapi.yaml`. Consultation interactive : page Swagger du
+frontend `/admin/api-docs` (le navigateur ne joint pas l’API ; le frontend proxyfie la
+spec admin).
 
-Toutes les autres requêtes présentent `Authorization: Bearer <access_token>`.
-Le frontend conserve ce jeton dans une **session serveur**, pas dans
-localStorage ni un champ HTML ; le navigateur reçoit seulement un cookie d'ID de session.
-Un login erroné ou compte désactivé → `401 INVALID_CREDENTIALS` sans révéler si l'email existe.
+## Format d’erreur
 
-**Exemple de connexion** :
-```http
-POST /api/v1/auth/login
-Content-Type: application/json
+Uniforme via `app/errors.error_response` :
 
-{"email":"user@example.test","mot_de_passe":"mot de passe de démonstration"}
-```
-Réponse 200 (jeton factice non utilisable) :
 ```json
-{"access_token":"EXEMPLE_JETON_ALEATOIRE_NON_VALIDE","token_type":"Bearer",
- "expire_le":"2026-11-09T18:00:00Z",
- "utilisateur":{"id":"507f191e810c19729de860ea","email":"user@example.test","nom_affiche":"Alex","role":"user","actif":true}}
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Validation échouée",
+    "details": [{"field": "annee", "issue": "invalid"}]
+  }
+}
 ```
 
-## Catalogue commun
-| Méthode | Route | Rôle | Résultat |
+## Codes d’erreur métier (principaux)
+
+| Code | HTTP typique | Signification |
+|---|---|---|
+| `UNAUTHORIZED` | 401 | Jeton absent / invalide / expiré |
+| `INVALID_CREDENTIALS` | 401 | Login ou mot de passe incorrect (corps uniforme) |
+| `INVALID_MFA` | 401 | Défi MFA invalide ou expiré |
+| `INVALID_TOTP` | 401 | Code TOTP incorrect |
+| `FORBIDDEN` | 403 | Rôle insuffisant (ou désactivation d’admin) |
+| `NOT_FOUND` | 404 | Ressource absente |
+| `EMAIL_EXISTS` | 409 | E-mail déjà utilisé |
+| `LAST_SUPPORT` | 409 | Suppression du dernier support d’un film |
+| `CONFLICT` | 409 | Ex. dernier admin, enrôlement TOTP absent |
+| `VALIDATION_ERROR` | 422 | Liste blanche / bornes / règles métier |
+| `UNSUPPORTED_MEDIA_TYPE` | 415 | `Content-Type` non JSON |
+| `BAD_REQUEST` | 400 | Paramètres ou identifiant invalide |
+| `TMDB_UNAVAILABLE` | 503 | Service TMDB injoignable / timeout |
+| `TOTP_UNAVAILABLE` | 503 | Clé Fernet / config TOTP manquante |
+| `SPEC_UNAVAILABLE` | 503 | Fichier OpenAPI illisible |
+
+## Pagination, filtres et tri (films)
+
+`GET /api/v1/films` (`app/routes/films.py`) :
+
+| Paramètre | Défaut / bornes |
+|---|---|
+| `page` | 1 (≥ 1) |
+| `limit` | 20 (1–**100**) |
+| `q` | recherche regex **échappée** sur titre, réalisateur, synopsis (≤ 100 car.) |
+| `genre` | égalité exacte |
+| `annee_min` / `annee_max` | entiers |
+| `type_support` | `physique` \| `numerique` |
+| `vu` | booléen ; filtre sur le suivi **de l’appelant** |
+| `sort` | `titre_asc`, `titre_desc`, `annee_asc`, `annee_desc`, `cree_le_desc` (défaut) |
+
+Réponse : `{ items, pagination: { page, limit, total, pages } }`.
+
+Journal admin : `GET /api/v1/admin/journal?evenement=&page=` ; taille de page fixe
+`JOURNAL_PAGE_SIZE = 20` (`app/audit.py`).
+
+## Tableau des endpoints
+
+Rôle : **A** anonyme · **U** authentifié · **Ad** admin.
+
+| Méthode | Chemin | Rôle | Codes de retour principaux |
 |---|---|---|---|
-| GET | `/api/v1/films` | `user` / `admin` | 200 `{items,pagination}` |
-| GET | `/api/v1/films/{film_id}` | `user` / `admin` | 200 `Film` avec `mon_suivi` propre au demandeur |
-| POST | `/api/v1/films` | `admin` | 201 `Film` + `Location` |
-| PATCH | `/api/v1/films/{film_id}` | `admin` | 200 `Film` actualisé |
-| DELETE | `/api/v1/films/{film_id}` | `admin` | 204, suppression des suivis associés |
+| GET | `/health` | A | 200, 503 (Mongo down, schéma `HealthStatus`) |
+| GET | `/api/v1` | A | 200 `{name, version, status}` |
+| GET | `/api/v1/openapi.yaml` | Ad | 200 YAML, 401, 403, 503 `SPEC_UNAVAILABLE` |
+| POST | `/api/v1/auth/login` | A | 200 session ou `{mfa_requis, mfa_jeton}` ; 401 `INVALID_CREDENTIALS` ; 422 |
+| POST | `/api/v1/auth/totp` | A | 200 session ; 401 `INVALID_MFA` / `INVALID_TOTP` ; 503 `TOTP_UNAVAILABLE` |
+| GET | `/api/v1/auth/me` | U | 200, 401 |
+| POST | `/api/v1/auth/logout` | U | 204, 401 |
+| GET | `/api/v1/films` | U | 200, 400, 401 |
+| POST | `/api/v1/films` | Ad | 201 + `Location`, 401, 403, 422 |
+| GET | `/api/v1/films/{film_id}` | U | 200, 400, 401, 404 |
+| PATCH | `/api/v1/films/{film_id}` | Ad | 200, 400, 401, 403, 404, 422 |
+| DELETE | `/api/v1/films/{film_id}` | Ad | 204, 400, 401, 403, 404 |
+| POST | `/api/v1/films/{film_id}/supports` | Ad | 201, 401, 403, 404, 422 |
+| GET | `/api/v1/films/{film_id}/supports/{support_id}` | U | 200, 401, 404 |
+| PATCH | `/api/v1/films/{film_id}/supports/{support_id}` | Ad | 200, 401, 403, 404, 422 |
+| DELETE | `/api/v1/films/{film_id}/supports/{support_id}` | Ad | 204, 401, 403, 404, 409 `LAST_SUPPORT` |
+| GET | `/api/v1/films/{film_id}/mon-suivi` | U | 200, 401, 404 |
+| PATCH | `/api/v1/films/{film_id}/mon-suivi` | U | 200, 401, 404, 422 (`requires_vu_true`) |
+| GET | `/api/v1/admin/statistiques` | Ad | 200, 401, 403 |
+| GET | `/api/v1/admin/journal` | Ad | 200, 400, 401, 403 |
+| GET | `/api/v1/admin/export/films` | Ad | 200, 401, 403 |
+| GET | `/api/v1/admin/utilisateurs` | Ad | 200, 401, 403 |
+| POST | `/api/v1/admin/utilisateurs` | Ad | 201, 401, 403, 409 `EMAIL_EXISTS`, 422 |
+| PATCH | `/api/v1/admin/utilisateurs/{user_id}` | Ad | 200, 401, 403, 404, 422 |
+| POST | `/api/v1/admin/utilisateurs/{user_id}/mot-de-passe` | Ad | 204, 401, 403, 404, 422 |
+| GET | `/api/v1/moi/suivis` | U | 200, 401 |
+| GET | `/api/v1/moi/statistiques` | U | 200, 401 |
+| POST | `/api/v1/moi/mot-de-passe` | U | 204, 401, 422 |
+| GET | `/api/v1/moi/export` | U | 200, 401 |
+| DELETE | `/api/v1/moi` | U | 204, 401, 409, 422 |
+| POST | `/api/v1/moi/totp/enrolement` | Ad | 200, 401, 403, 503 |
+| POST | `/api/v1/moi/totp/activation` | Ad | 204, 401, 403, 409, 422, 503 |
+| GET | `/api/v1/tmdb/recherche` | Ad | 200, 400, 401, 403, 503 `TMDB_UNAVAILABLE` |
+| GET | `/api/v1/tmdb/films/{tmdb_id}` | Ad | 200, 401, 403, 404, 503 |
 
-Filtrage pour GET : `q`, `genre`, `annee_min`, `annee_max`, `type_support`,
-`vu=true|false` (le suivi **du demandeur**), `sort`, `page` (défaut 1),
-`limit` (défaut 20, max 100). Combinaison AND.
-`sort` : `titre_asc`, `titre_desc`, `annee_asc`, `annee_desc`, `cree_le_desc` (défaut).
-`items` est un tableau de films comportant `mon_suivi` ; 
-`pagination` : `{ "page": 1, "limit": 20, "total": 0, "pages": 0 }`.
-
-La création demande `titre`, `annee` et `supports` non vide ; **aucun champ `vu`
-ni `note` n'est accepté** dans FilmCreate et FilmPatch.
-
-## Supports du catalogue
-| Méthode | Route | Rôle | Résultat |
-|---|---|---|---|
-| GET | `/api/v1/films/{film_id}/supports/{support_id}` | `user` / `admin` | 200 Support |
-| POST | `/api/v1/films/{film_id}/supports` | `admin` | 201 Support |
-| PATCH | `/api/v1/films/{film_id}/supports/{support_id}` | `admin` | 200 Support |
-| DELETE | `/api/v1/films/{film_id}/supports/{support_id}` | `admin` | 204 ; dernier support → 409 |
-
-## Suivi personnel
-| Méthode | Route | Rôle | Résultat |
-|---|---|---|---|
-| GET | `/api/v1/films/{film_id}/mon-suivi` | `user` / `admin` | 200 `{vu,note}` |
-| PATCH | `/api/v1/films/{film_id}/mon-suivi` | `user` / `admin` | 200 `{vu,note}` |
-
-PATCH accepte **uniquement** `vu` et `note`, au moins un champ.
-Exemple `{"vu":true,"note":4}` puis `{"vu":false}` (qui remet `note` à null).
-Le compte est déterminé par le jeton, jamais par un `user_id` fourni par le client.
-
-## Gestion des comptes
-| Méthode | Route | Rôle | Résultat |
-|---|---|---|---|
-| GET | `/api/v1/admin/utilisateurs` | `admin` | 200 `{items}` sans secrets |
-| POST | `/api/v1/admin/utilisateurs` | `admin` | 201 nouvel utilisateur (`role=user`) |
-| PATCH | `/api/v1/admin/utilisateurs/{user_id}` | `admin` | 200 modifie `nom_affiche` ou `actif` |
-
-La création requiert `email`, `nom_affiche`, `mot_de_passe` (au moins 12 caractères).
-Aucun endpoint web ne permet de donner le rôle `admin` ou de lire le hash du mot de passe.
-Les comptes désactivés perdent accès dès la vérification suivante.
-
-## Technique et erreurs
-`GET /health` : 200 si API et MongoDB sont disponibles, 503 autrement ; réponse minimale.
-Erreur JSON uniforme :
-```json
-{"error":{"code":"FORBIDDEN","message":"Accès refusé","details":[]}}
-```
-- 400 : identifiant / paramètres incorrects ou JSON mal formé ; 401 : absence de session,
-  jeton inconnu, expiré ou désactivé ; 403 : rôle insuffisant ; 404 : ressource absente ;
-  409 : conflit métier (email existant, dernier support) ; 415 : type non JSON ;
-  422 : validation ; 503 : dépendance indisponible.
-- Jamais de mot de passe, hash ou jeton dans les logs, les films, les messages d'erreur
-  ou les réponses autres que celle de connexion.
-- Les POST/PATCH/DELETE HTML passent par des formulaires protégés CSRF côté frontend.
+Toute divergence détectée doit faire échouer
+`tests/test_openapi_spec.py::test_contract_matches_flask_routes`.

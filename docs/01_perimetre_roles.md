@@ -1,55 +1,82 @@
-# 01 — Périmètre, acteurs, rôles et fonctionnalités
+# 01 — Périmètre, acteurs et rôles
 
 ## Objet
-Une collection commune de films physiques et numériques consultable par plusieurs comptes.
-L'**administrateur** enrichit le catalogue (films et exemplaires) et gère les comptes.
-Les **utilisateurs** consultent et recherchent, puis renseignent **leur propre** statut
-`vu` et leur note de 1 à 5. L'administrateur peut également suivre les films à titre personnel.
 
-Le système n'héberge ni ne lit les vidéos. Un support numérique ne contient qu'une référence
-textuelle vers l'emplacement du fichier. Aucune inscription publique ni récupération de mot de
-passe par email en V2 de ce TP : les comptes sont créés par l'administrateur.
+API REST multi-utilisateur d’une vidéothèque partagée (films physiques et numériques
+**référencés**, sans stockage ni lecture de fichiers vidéo). Ce dépôt constitue le **tier
+données** (Flask + MongoDB) sur la VM `rt0705-backend` (`10.11.14.76`). Le navigateur ne
+joint jamais l’API : seul le frontend (`10.11.14.77`) l’appelle en HTTPS JSON + Bearer
+(éventuellement mTLS).
 
-## Acteurs
-- `admin` : utilisateur authentifié avec droits de gestion du catalogue et des comptes.
-- `user` : utilisateur authentifié avec droit de consultation et de suivi personnel.
-- Navigateur, serveur Flask/Jinja2, API REST Flask et MongoDB : **composants techniques**,
-  non acteurs humains.
+Source de vérité du contrat HTTP : `docs/openapi.yaml`.
 
-## Matrice d'autorisation
-| Fonction | Non connecté | user | admin |
-|---|:---:|:---:|:---:|
-| Page de connexion / ouverture de session | Oui | Oui | Oui |
-| Parcourir, rechercher et afficher les films | Non | Oui | Oui |
-| Voir / modifier **son** statut vu et sa note | Non | Oui | Oui |
-| Voir / modifier la note d'un autre compte | Non | Non | Non |
-| Créer / modifier / supprimer un film | Non | Non | Oui |
-| Créer / modifier / retirer un support | Non | Non | Oui |
-| Lister, créer, désactiver des comptes `user` | Non | Non | Oui |
-| Créer un administrateur depuis le web | Non | Non | Non |
-| `GET /health` (diagnostic minimal) | Oui* | Oui* | Oui* |
+## Acteurs et rôles
 
-`*` Route technique accessible seulement dans le réseau du laboratoire filtré.
-Le compte administrateur initial est créé depuis une commande d'initialisation sécurisée.
-
-## Fonctionnalités
-| ID | Fonction | Priorité |
+| Rôle | Création | Droits principaux |
 |---|---|---|
-| F01 | Connexion, identification du rôle, déconnexion | P0 |
-| F02 | Catalogue paginé, fiche détaillée | P0 |
-| F03 | Création et édition des films par admin | P0 |
-| F04 | Suppression de film par admin | P0 |
-| F05 | Ajouter, modifier, retirer des supports par admin | P0 |
-| F06 | Suivi personnel `vu` et `note` par compte | P0 |
-| F07 | Recherche, filtres, tri | P1 |
-| F08 | Admin : lister, créer et désactiver un compte utilisateur | P1 |
-| F09 | Statistiques du catalogue et du suivi individuel | Bonus |
-| F10 | Import/export contrôlé du catalogue JSON | Bonus |
+| Anonyme | — | `/health`, `GET /api/v1`, `POST /auth/login`, `POST /auth/totp` |
+| `user` | Créé par un admin via `POST /api/v1/admin/utilisateurs` | Consulter le catalogue, gérer son suivi et son compte (`/moi/...`) |
+| `admin` | Premier compte via CLI ; pas de création d’admin par l’API web | Tout le périmètre `user` + catalogue, comptes, stats, journal, TMDB, OpenAPI |
 
-`P0` = indispensable ; `P1` = objectif V2 ; bonus après mise au point et tests.
+Règles vérifiées dans le code :
 
-## Décisions explicitement exclues
-- Pas d'inscription libre ni de rôles configurables par un formulaire non autorisé.
-- Pas de catalogue personnel par utilisateur : **les films sont partagés**.
-- Pas de partage de notes ni de classement social ; les notes demeurent privées.
-- Pas de fichier vidéo, streaming, historique de visionnage, prêt ou réservation.
+1. **Désactivation d’admin interdite** : `PATCH /api/v1/admin/utilisateurs/{id}` avec
+   `actif: false` sur un compte `role=admin` → `403 FORBIDDEN`
+   (`app/routes/admin_users.py`, règle A15).
+2. **Dernier admin actif** : `DELETE /api/v1/moi` → `409 CONFLICT` si le demandeur est le
+   dernier administrateur actif (`app/routes/moi.py`).
+3. **Premier admin** : `python -m app.cli_create_admin` ; le mot de passe n’est **jamais**
+   passé en argument CLI (`getpass` ou variable d’environnement `ADMIN_PASSWORD`) —
+   `app/cli_create_admin.py`.
+4. L’API de création de compte n’émet que des rôles `user`
+   (`app/routes/admin_users.py`).
+
+## Outils CLI
+
+| Module | Rôle |
+|---|---|
+| `python -m app.cli_create_admin` | Crée le premier (ou un) administrateur |
+| `python -m app.cli_seed_films` | Importe un catalogue JSON d’exemple dans MongoDB |
+| `python -m app.cli_reset_totp --email …` | Réinitialise l’enrôlement TOTP d’un admin (secours) |
+
+## Matrice des droits (endpoints)
+
+Légende : **A** = anonyme ; **U** = authentifié (`user` ou `admin`) ; **Ad** = `admin` seul.
+Les cases vides indiquent un refus attendu (`401` si non authentifié, `403` si mauvais rôle).
+
+| Méthode | Chemin | A | U | Ad |
+|---|---|---|---|---|
+| GET | `/health` | oui | oui | oui |
+| GET | `/api/v1` | oui | oui | oui |
+| GET | `/api/v1/openapi.yaml` | | | oui |
+| POST | `/api/v1/auth/login` | oui | oui | oui |
+| POST | `/api/v1/auth/totp` | oui | oui | oui |
+| GET | `/api/v1/auth/me` | | oui | oui |
+| POST | `/api/v1/auth/logout` | | oui | oui |
+| GET | `/api/v1/films` (+ détail, supports GET, mon-suivi) | | oui | oui |
+| POST/PATCH/DELETE | `/api/v1/films…` (écriture catalogue) | | | oui |
+| GET/POST/PATCH | `/api/v1/admin/…` | | | oui |
+| GET/POST/DELETE | `/api/v1/moi/…` (sauf TOTP) | | oui | oui |
+| POST | `/api/v1/moi/totp/enrolement` et `/activation` | | | oui |
+| GET | `/api/v1/tmdb/…` | | | oui |
+
+Détail exhaustif des codes HTTP : `docs/03_contrat_rest.md` et `docs/openapi.yaml`.
+
+## Fonctionnalités couvertes
+
+- Authentification Bearer (session opaque 8 h) et MFA TOTP pour les admins enrôlés.
+- Catalogue films / supports ; suivi personnel `vu` / `note`.
+- Espace personnel : statistiques, export RGPD, changement de mot de passe, suppression de compte.
+- Administration : utilisateurs, stats agrégées, export catalogue, journal d’audit, reset MDP.
+- Enrichissement TMDB (pré-remplissage, clé côté API uniquement).
+- Exposition de la spécification OpenAPI pour Swagger UI hébergé par le frontend.
+- TLS (≥ 1.2), mTLS optionnel + CRL, pare-feu UFW + `DOCKER-USER`, déploiement GHCR.
+
+## Hors périmètre
+
+D’après `docs/PLAN.md` et `docs/DECISIONS.md` :
+
+- lecture / streaming vidéo, séries ;
+- troisième VM ; MongoDB exposé ou en TLS (réseau Docker privé sur le même hôte) ;
+- rôle « contributeur » ; inscription libre publique ;
+- exposition de l’API Docker ; self-hosted runner GitHub vers RemoteLabz.
