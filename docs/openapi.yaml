@@ -3,32 +3,45 @@ info:
   title: RT0705 Vidéothèque — API REST multi-utilisateur
   version: 2.0.0
   description: |
-    Catalogue partagé, comptes admin/user, suivi personnel, sessions opaques,
-    enrichissement TMDB, journal d'audit (TTL 180 jours) et TOTP admin.
-    API **implémentée** : HTTPS (certificat signé par la CA du labo) ; mTLS optionnel
-    (certificat client `frontend.crt` exigé lorsque `TLS_MTLS=1`).
-    Accès réseau filtré à la VM frontend (`10.11.14.77`) via UFW et DOCKER-USER.
+    REST API for the shared film catalogue. Reachable only from the frontend VM
+    (`10.11.14.77`); HTTPS with the lab CA, optional mTLS (`TLS_MTLS=1`, client
+    cert `frontend.crt`). JSON field names use French (domain language).
+
+    Auth: `POST /auth/login` returns a Bearer opaque session token, or
+    `{mfa_requis, mfa_jeton}` when admin TOTP is enabled — then
+    `POST /auth/totp` completes login. Errors use
+    `{error: {code, message, details}}`. List endpoints paginate with `page` /
+    `limit` (films) or fixed page size (audit journal).
 servers:
 - url: https://10.11.14.76:5000
-  description: VM backend — HTTPS (+ mTLS si activé) ; joignable depuis le frontend uniquement
+  description: Backend VM — HTTPS (+ mTLS when enabled); frontend only
 security:
 - bearerAuth: []
 tags:
-- name: Authentification
+- name: Auth
+  description: Login, current session profile, logout, and TOTP MFA challenge.
 - name: Films
+  description: Shared catalogue CRUD under /films.
 - name: Supports
-- name: Suivi
-- name: Comptes
+  description: Physical and digital supports nested under a film.
+- name: Tracking
+  description: Per-user watched flag and rating for a given film.
+- name: Me
+  description: Authenticated self-service endpoints under /moi.
+- name: Accounts
+  description: Admin account listing, creation, patch, and password reset.
 - name: Administration
-- name: Espace personnel
+  description: Aggregate statistics, security audit journal, and catalogue export.
 - name: TMDB
-- name: Documentation
+  description: TMDB search and detail for catalogue prefill (admin only).
+- name: System
+  description: Health check, API root metadata, and OpenAPI document.
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
-      description: Jeton opaque de session retourné uniquement au login ; jamais un JWT.
+      description: Opaque session token returned only at login; never a JWT.
   schemas:
     Film:
       type: object
@@ -760,59 +773,97 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Utilisateur'
+
 paths:
+  /health:
+    get:
+      tags:
+      - System
+      operationId: getHealth
+      summary: Check API and MongoDB availability
+      description: |
+        Role: anonymous. Returns HealthStatus; HTTP 503 with the same schema when MongoDB ping fails (status=degraded).
+      security: []
+      responses:
+        '200':
+          description: API and MongoDB are up
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+        '503':
+          description: MongoDB unavailable (degraded body, same HealthStatus schema)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
   /api/v1:
     get:
       tags:
-      - Documentation
-      summary: Racine de l'API versionnée
-      x-required-role: anonymous
+      - System
+      operationId: getApiRoot
+      summary: Versioned API root metadata
+      description: |
+        Role: anonymous. Minimal name/version/status payload.
+      security: []
       responses:
         '200':
-          description: Métadonnées minimales de l'API
+          description: API metadata
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiRoot'
-      security: []
   /api/v1/openapi.yaml:
     get:
       tags:
-      - Documentation
-      summary: Spécification OpenAPI (YAML) pour Swagger UI côté frontend
-      x-required-role: admin
+      - System
+      operationId: getOpenApiSpec
+      summary: Download OpenAPI specification (YAML)
+      description: |
+        Role: admin. Serves docs/openapi.yaml for the frontend Swagger UI. Returns 503 SPEC_UNAVAILABLE if the file cannot be read.
       responses:
         '200':
-          description: Document OpenAPI 3.1
+          description: OpenAPI 3.1 document
           content:
             application/yaml:
               schema:
                 type: string
         '401':
-          description: Non authentifié
+          description: Bearer token required
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '403':
-          description: Rôle insuffisant
+          description: Admin role required
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '503':
-          description: Fichier de spécification indisponible
+          description: Specification file unavailable
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
   /api/v1/auth/login:
     post:
-      summary: Se connecter avec email et mot de passe
-      x-required-role: anonymous
+      tags:
+      - Auth
+      operationId: login
+      summary: Log in with email and password
+      description: |
+        Role: anonymous. Uniform 401 INVALID_CREDENTIALS for unknown email, bad password, or inactive account (timing-safe). Admin with totp_actif receives {mfa_requis, mfa_jeton} instead of a session. Unknown fields return 422.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Login'
       responses:
         '200':
-          description: Session créée, ou défi MFA si TOTP actif
+          description: Session created, or MFA challenge when admin TOTP is enabled
           content:
             application/json:
               schema:
@@ -820,42 +871,38 @@ paths:
                 - $ref: '#/components/schemas/LoginResult'
                 - $ref: '#/components/schemas/LoginMfaRequired'
         '400':
-          description: Paramètres invalides
+          description: Body is not a JSON object
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '401':
-          description: Non authentifié
+          description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '415':
+          description: Content-Type is not application/json
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '422':
-          description: Validation échouée
+          description: Validation failed or unknown fields
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
-        '503':
-          description: Indisponible
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Login'
-      security: []
   /api/v1/auth/totp:
     post:
-      summary: Valider le code TOTP après login MFA
-      x-required-role: anonymous
       tags:
-      - Authentification
+      - Auth
+      operationId: verifyTotp
+      summary: Complete MFA login with a TOTP code
+      description: |
+        Role: anonymous. Consumes mfa_jeton from login; issues a normal session on success. Invalid/expired challenge or bad code returns 401. Missing Fernet/TOTP config returns 503. Unknown fields return 422.
+      security: []
       requestBody:
         required: true
         content:
@@ -864,95 +911,87 @@ paths:
               $ref: '#/components/schemas/TotpVerify'
       responses:
         '200':
-          description: Session créée
+          description: Session created
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/LoginResult'
+        '400':
+          description: Body is not a JSON object
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
         '401':
-          description: Jeton MFA ou code TOTP invalide
+          description: Invalid MFA challenge or TOTP code
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '415':
-          description: Content-Type incorrect
+          description: Content-Type is not application/json
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '422':
-          description: Validation échouée
+          description: Validation failed or unknown fields
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '503':
-          description: Configuration TOTP indisponible
+          description: TOTP configuration unavailable
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
-      security: []
   /api/v1/auth/me:
     get:
-      summary: Lire le profil du compte connecté
-      x-required-role: authenticated
+      tags:
+      - Auth
+      operationId: getMe
+      summary: Read the authenticated account profile
+      description: |
+        Role: user. Returns the current session user without secrets.
       responses:
         '200':
-          description: OK
+          description: Current user
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Utilisateur'
         '401':
-          description: Non authentifié
+          description: Bearer token required
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
   /api/v1/auth/logout:
     post:
-      summary: Révoquer la session courante
-      x-required-role: authenticated
+      tags:
+      - Auth
+      operationId: logout
+      summary: Revoke the current session
+      description: |
+        Role: user. Deletes only the Bearer session used for this request.
       responses:
         '204':
-          description: Sans contenu
+          description: Session revoked
         '401':
-          description: Non authentifié
+          description: Bearer token required
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
   /api/v1/films:
     get:
-      summary: Lister les films avec suivi personnel et filtres
-      x-required-role: authenticated
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ListeFilms'
-        '400':
-          description: Paramètres invalides
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-        '401':
-          description: Non authentifié
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-        '503':
-          description: Indisponible
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
+      tags:
+      - Films
+      operationId: listFilms
+      summary: List films with personal tracking and filters
+      description: |
+        Role: user. Each item includes mon_suivi for the caller. Invalid query parameters return 400.
       parameters:
       - name: q
         in: query
@@ -1005,456 +1044,529 @@ paths:
           minimum: 1
           maximum: 100
           default: 20
-    post:
-      summary: Créer un film dans le catalogue partagé
-      x-required-role: admin
       responses:
-        '201':
-          description: Créé
+        '200':
+          description: Paginated film list
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Film'
-          headers:
-            Location:
-              description: URL de la ressource créée
-              schema: *id013
+                $ref: '#/components/schemas/ListeFilms'
+        '400':
+          description: Invalid query parameters
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
         '401':
-          description: Non authentifié
+          description: Bearer token required
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
-        '403':
-          description: Accès interdit
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-        '415':
-          description: Content-Type non conforme
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-        '422':
-          description: Validation échouée
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-        '503':
-          description: Indisponible
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
+    post:
+      tags:
+      - Films
+      operationId: createFilm
+      summary: Create a film in the shared catalogue
+      description: |
+        Role: admin. Requires at least one support. Unknown fields return 422.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/FilmCreate'
-      description: Rôle admin obligatoire ; un user authentifié reçoit 403.
-  /api/v1/films/{film_id}:
-    get:
-      summary: Voir un film et mon suivi
-      x-required-role: authenticated
       responses:
-        '200':
-          description: OK
+        '201':
+          description: Film created
+          headers:
+            Location:
+              description: URL of the created film
+              schema: *id013
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Film'
         '400':
-          description: Paramètres invalides
+          description: Body is not a JSON object
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '401':
-          description: Non authentifié
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-        '404':
-          description: Non trouvé
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-      parameters:
-      - &id014
-        name: film_id
-        in: path
-        required: true
-        schema: *id012
-    patch:
-      summary: Modifier les métadonnées d’un film
-      x-required-role: admin
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Film'
-        '400':
-          description: Paramètres invalides
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-        '401':
-          description: Non authentifié
+          description: Bearer token required
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '403':
-          description: Accès interdit
+          description: Admin role required
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
-        '404':
-          description: Non trouvé
+        '415':
+          description: Content-Type is not application/json
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '422':
-          description: Validation échouée
+          description: Validation failed or unknown fields
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
+  /api/v1/films/{film_id}:
+    get:
+      tags:
+      - Films
+      operationId: getFilm
+      summary: Get a film and the caller's tracking
+      description: |
+        Role: user. Invalid ObjectId returns 400; missing film returns 404.
+      parameters:
+      - &filmIdParam
+        name: film_id
+        in: path
+        required: true
+        schema: *id012
+      responses:
+        '200':
+          description: Film with mon_suivi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Film'
+        '400':
+          description: Invalid film identifier
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '401':
+          description: Bearer token required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '404':
+          description: Film not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+    patch:
+      tags:
+      - Films
+      operationId: updateFilm
+      summary: Update film metadata
+      description: |
+        Role: admin. Does not replace supports. Unknown fields return 422.
+      parameters:
+      - *filmIdParam
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/FilmPatch'
-      parameters:
-      - *id014
-      description: Rôle admin obligatoire ; un user authentifié reçoit 403.
-    delete:
-      summary: Supprimer un film et les suivis associés
-      x-required-role: admin
       responses:
-        '204':
-          description: Sans contenu
+        '200':
+          description: Updated film
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Film'
         '400':
-          description: Paramètres invalides
+          description: Invalid identifier or non-object JSON body
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '401':
-          description: Non authentifié
+          description: Bearer token required
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '403':
-          description: Accès interdit
+          description: Admin role required
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '404':
-          description: Non trouvé
+          description: Film not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
-        '503':
-          description: Indisponible
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-      parameters:
-      - *id014
-      description: Rôle admin obligatoire ; un user authentifié reçoit 403.
-  /api/v1/films/{film_id}/supports:
-    post:
-      summary: Ajouter un support
-      x-required-role: admin
-      responses:
-        '201':
-          description: Créé
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Support'
-          headers:
-            Location:
-              description: URL du support créé
-              schema: *id013
-        '400':
-          description: Paramètres invalides
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-        '401':
-          description: Non authentifié
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-        '403':
-          description: Accès interdit
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-        '404':
-          description: Non trouvé
+        '415':
+          description: Content-Type is not application/json
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '422':
-          description: Validation échouée
+          description: Validation failed or unknown fields
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
+    delete:
+      tags:
+      - Films
+      operationId: deleteFilm
+      summary: Delete a film and its tracking entries
+      description: |
+        Role: admin. Deletes the film document and all suivis for that film_id.
+      parameters:
+      - *filmIdParam
+      responses:
+        '204':
+          description: Film deleted
+        '400':
+          description: Invalid film identifier
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '401':
+          description: Bearer token required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '403':
+          description: Admin role required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '404':
+          description: Film not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+  /api/v1/films/{film_id}/supports:
+    post:
+      tags:
+      - Supports
+      operationId: addSupport
+      summary: Add a support to a film
+      description: |
+        Role: admin. At most 20 supports per film (422 max_items). Unknown fields return 422.
+      parameters:
+      - *filmIdParam
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/SupportCreate'
-      parameters:
-      - *id014
-      description: Rôle admin obligatoire ; un user authentifié reçoit 403.
-  /api/v1/films/{film_id}/supports/{support_id}:
-    get:
-      summary: Consulter un support
-      x-required-role: authenticated
       responses:
-        '200':
-          description: OK
+        '201':
+          description: Support created
+          headers:
+            Location:
+              description: URL of the created support
+              schema: *id013
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Support'
         '400':
-          description: Paramètres invalides
+          description: Invalid identifier or non-object JSON body
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '401':
-          description: Non authentifié
+          description: Bearer token required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '403':
+          description: Admin role required
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '404':
-          description: Non trouvé
+          description: Film not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
+        '415':
+          description: Content-Type is not application/json
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '422':
+          description: Validation failed, unknown fields, or max supports
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+  /api/v1/films/{film_id}/supports/{support_id}:
+    get:
+      tags:
+      - Supports
+      operationId: getSupport
+      summary: Get one support of a film
+      description: |
+        Role: user. Returns 404 if the film or support is missing.
       parameters:
-      - *id014
-      - &id015
+      - *filmIdParam
+      - &supportIdParam
         name: support_id
         in: path
         required: true
         schema:
           type: string
           format: uuid
-    patch:
-      summary: Modifier un support
-      x-required-role: admin
       responses:
         '200':
-          description: OK
+          description: Support
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Support'
         '400':
-          description: Paramètres invalides
+          description: Invalid film identifier
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '401':
-          description: Non authentifié
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-        '403':
-          description: Accès interdit
+          description: Bearer token required
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '404':
-          description: Non trouvé
+          description: Film or support not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
-        '422':
-          description: Validation échouée
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
+    patch:
+      tags:
+      - Supports
+      operationId: updateSupport
+      summary: Update a support
+      description: |
+        Role: admin. Unknown fields return 422.
+      parameters:
+      - *filmIdParam
+      - *supportIdParam
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/SupportPatch'
-      parameters:
-      - *id014
-      - *id015
-      description: Rôle admin obligatoire ; un user authentifié reçoit 403.
-    delete:
-      summary: Retirer un support
-      x-required-role: admin
       responses:
-        '204':
-          description: Sans contenu
+        '200':
+          description: Updated support
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Support'
         '400':
-          description: Paramètres invalides
+          description: Invalid identifier or non-object JSON body
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '401':
-          description: Non authentifié
+          description: Bearer token required
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '403':
-          description: Accès interdit
+          description: Admin role required
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '404':
-          description: Non trouvé
+          description: Film or support not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
-        '409':
-          description: Conflit métier
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-      parameters:
-      - *id014
-      - *id015
-      description: Rôle admin obligatoire ; un user authentifié reçoit 403.
-  /api/v1/films/{film_id}/mon-suivi:
-    get:
-      summary: Consulter mon suivi personnel
-      x-required-role: authenticated
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Suivi'
-        '400':
-          description: Paramètres invalides
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-        '401':
-          description: Non authentifié
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-        '404':
-          description: Non trouvé
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-      parameters:
-      - *id014
-    patch:
-      summary: Modifier mon suivi personnel
-      x-required-role: authenticated
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Suivi'
-        '400':
-          description: Paramètres invalides
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-        '401':
-          description: Non authentifié
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-        '404':
-          description: Non trouvé
+        '415':
+          description: Content-Type is not application/json
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '422':
-          description: Validation échouée
+          description: Validation failed or unknown fields
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
+    delete:
+      tags:
+      - Supports
+      operationId: deleteSupport
+      summary: Remove a support
+      description: |
+        Role: admin. Deleting the last support returns 409 LAST_SUPPORT.
+      parameters:
+      - *filmIdParam
+      - *supportIdParam
+      responses:
+        '204':
+          description: Support removed
+        '400':
+          description: Invalid film identifier
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '401':
+          description: Bearer token required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '403':
+          description: Admin role required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '404':
+          description: Film or support not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '409':
+          description: Cannot delete the last support (LAST_SUPPORT)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+  /api/v1/films/{film_id}/mon-suivi:
+    get:
+      tags:
+      - Tracking
+      operationId: getMyTracking
+      summary: Get the caller's tracking for a film
+      description: |
+        Role: user. Returns default vu=false, note=null when no suivi row exists.
+      parameters:
+      - *filmIdParam
+      responses:
+        '200':
+          description: Personal tracking
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Suivi'
+        '400':
+          description: Invalid film identifier
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '401':
+          description: Bearer token required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '404':
+          description: Film not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+    patch:
+      tags:
+      - Tracking
+      operationId: updateMyTracking
+      summary: Update the caller's tracking for a film
+      description: |
+        Role: user. After merge with the current suivi: a non-null note requires vu=true; setting vu=false clears the note. Unknown fields return 422.
+      parameters:
+      - *filmIdParam
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/SuiviPatch'
-      parameters:
-      - *id014
+      responses:
+        '200':
+          description: Updated tracking
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Suivi'
+        '400':
+          description: Invalid identifier or non-object JSON body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '401':
+          description: Bearer token required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '404':
+          description: Film not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '415':
+          description: Content-Type is not application/json
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '422':
+          description: Validation failed or unknown fields
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
   /api/v1/admin/statistiques:
     get:
       tags:
       - Administration
-      summary: Statistiques agrégées du catalogue et des comptes
-      x-required-role: admin
+      operationId: getAdminStatistics
+      summary: Aggregated catalogue and account statistics
+      description: |
+        Role: admin. Aggregates only — never exposes individual ratings.
       responses:
         '200':
-          description: OK
+          description: Aggregate statistics
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/AdminStatistiques'
         '401':
-          description: Non authentifié
+          description: Bearer token required
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '403':
-          description: Rôle insuffisant
+          description: Admin role required
           content:
             application/json:
               schema:
@@ -1463,8 +1575,10 @@ paths:
     get:
       tags:
       - Administration
-      summary: Journal d'audit de sécurité (TTL 180 jours)
-      x-required-role: admin
+      operationId: getAuditJournal
+      summary: Security audit journal (TTL 180 days)
+      description: |
+        Role: admin. Fixed page size. Invalid evenement or page returns 400.
       parameters:
       - name: evenement
         in: query
@@ -1491,7 +1605,7 @@ paths:
           default: 1
       responses:
         '200':
-          description: OK
+          description: Paginated audit events
           content:
             application/json:
               schema:
@@ -1521,19 +1635,19 @@ paths:
                       pages:
                         type: integer
         '400':
-          description: Paramètres invalides
+          description: Invalid query parameters
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '401':
-          description: Non authentifié
+          description: Bearer token required
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '403':
-          description: Rôle insuffisant
+          description: Admin role required
           content:
             application/json:
               schema:
@@ -1542,11 +1656,13 @@ paths:
     get:
       tags:
       - Administration
-      summary: Export JSON du catalogue (format films.sample.json)
-      x-required-role: admin
+      operationId: exportFilms
+      summary: Export catalogue JSON (films.sample.json shape)
+      description: |
+        Role: admin. Returns FilmCreate-shaped objects without ids.
       responses:
         '200':
-          description: Catalogue complet
+          description: Full catalogue export
           content:
             application/json:
               schema:
@@ -1554,13 +1670,163 @@ paths:
                 items:
                   $ref: '#/components/schemas/FilmCreate'
         '401':
-          description: Non authentifié
+          description: Bearer token required
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '403':
-          description: Rôle insuffisant
+          description: Admin role required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+  /api/v1/admin/utilisateurs:
+    get:
+      tags:
+      - Accounts
+      operationId: listUsers
+      summary: List accounts without secrets
+      description: |
+        Role: admin. Returns public user fields only.
+      responses:
+        '200':
+          description: Account list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListeUtilisateurs'
+        '401':
+          description: Bearer token required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '403':
+          description: Admin role required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+    post:
+      tags:
+      - Accounts
+      operationId: createUser
+      summary: Create a user-role account
+      description: |
+        Role: admin. Always creates role=user. Duplicate email returns 409 EMAIL_EXISTS. Unknown fields return 422.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UtilisateurCreate'
+      responses:
+        '201':
+          description: Account created
+          headers:
+            Location:
+              description: URL of the created account
+              schema: *id013
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Utilisateur'
+        '400':
+          description: Body is not a JSON object
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '401':
+          description: Bearer token required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '403':
+          description: Admin role required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '409':
+          description: Email already registered (EMAIL_EXISTS)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '415':
+          description: Content-Type is not application/json
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '422':
+          description: Validation failed or unknown fields
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+  /api/v1/admin/utilisateurs/{user_id}:
+    patch:
+      tags:
+      - Accounts
+      operationId: updateUser
+      summary: Update display name or deactivate a user account
+      description: |
+        Role: admin. An admin account cannot be deactivated (403 FORBIDDEN). Unknown fields return 422.
+      parameters:
+      - &userIdParam
+        name: user_id
+        in: path
+        required: true
+        schema: *id012
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UtilisateurPatch'
+      responses:
+        '200':
+          description: Updated account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Utilisateur'
+        '400':
+          description: Invalid identifier or non-object JSON body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '401':
+          description: Bearer token required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '403':
+          description: Admin role required, or admin account cannot be deactivated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '404':
+          description: User not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '415':
+          description: Content-Type is not application/json
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '422':
+          description: Validation failed or unknown fields
           content:
             application/json:
               schema:
@@ -1568,14 +1834,13 @@ paths:
   /api/v1/admin/utilisateurs/{user_id}/mot-de-passe:
     post:
       tags:
-      - Administration
-      summary: Réinitialiser le mot de passe d'un compte (révoke ses sessions)
-      x-required-role: admin
+      - Accounts
+      operationId: resetUserPassword
+      summary: Reset a user password and revoke their sessions
+      description: |
+        Role: admin. Sets the new password and deletes all sessions for that user. Unknown fields return 422.
       parameters:
-      - name: user_id
-        in: path
-        required: true
-        schema: *id012
+      - *userIdParam
       requestBody:
         required: true
         content:
@@ -1584,192 +1849,72 @@ paths:
               $ref: '#/components/schemas/AdminMotDePasseReset'
       responses:
         '204':
-          description: Mot de passe réinitialisé
+          description: Password reset
         '400':
-          description: Identifiant invalide
+          description: Invalid identifier or non-object JSON body
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '401':
-          description: Non authentifié
+          description: Bearer token required
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '403':
-          description: Rôle insuffisant
+          description: Admin role required
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '404':
-          description: Utilisateur introuvable
+          description: User not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '415':
-          description: Content-Type incorrect
+          description: Content-Type is not application/json
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '422':
-          description: Validation échouée
+          description: Validation failed or unknown fields
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
-  /api/v1/admin/utilisateurs:
-    get:
-      summary: Lister les comptes sans données sensibles
-      x-required-role: admin
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ListeUtilisateurs'
-        '401':
-          description: Non authentifié
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-        '403':
-          description: Accès interdit
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-      description: Rôle admin obligatoire ; un user authentifié reçoit 403.
-    post:
-      summary: Créer un compte rôle user
-      x-required-role: admin
-      responses:
-        '201':
-          description: Créé
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Utilisateur'
-          headers:
-            Location:
-              description: URL du compte créé
-              schema: *id013
-        '401':
-          description: Non authentifié
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-        '403':
-          description: Accès interdit
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-        '409':
-          description: Conflit métier
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-        '422':
-          description: Validation échouée
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UtilisateurCreate'
-      description: Rôle admin obligatoire ; un user authentifié reçoit 403.
-  /api/v1/admin/utilisateurs/{user_id}:
-    patch:
-      summary: Modifier le nom ou désactiver un compte user
-      x-required-role: admin
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Utilisateur'
-        '400':
-          description: Paramètres invalides
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-        '401':
-          description: Non authentifié
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-        '403':
-          description: Accès interdit
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-        '404':
-          description: Non trouvé
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-        '422':
-          description: Validation échouée
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Erreur'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UtilisateurPatch'
-      parameters:
-      - name: user_id
-        in: path
-        required: true
-        schema: *id012
-      description: Rôle admin obligatoire ; un user authentifié reçoit 403.
   /api/v1/moi/totp/enrolement:
     post:
       tags:
-      - Espace personnel
-      summary: Démarrer l'enrôlement TOTP (admin) — URI + QR SVG
-      x-required-role: admin
+      - Me
+      operationId: enrollTotp
+      summary: Start TOTP enrollment (admin)
+      description: |
+        Role: admin. Stores a pending encrypted secret; returns otpauth URI and QR SVG. Returns 503 if TOTP encryption config is missing.
       responses:
         '200':
-          description: Secret en attente d'activation
+          description: Pending enrollment material
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/TotpEnrolementResult'
         '401':
-          description: Non authentifié
+          description: Bearer token required
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '403':
-          description: Réservé aux admins
+          description: Admin role required
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '503':
-          description: Configuration TOTP indisponible
+          description: TOTP configuration unavailable
           content:
             application/json:
               schema:
@@ -1777,9 +1922,11 @@ paths:
   /api/v1/moi/totp/activation:
     post:
       tags:
-      - Espace personnel
-      summary: Activer le TOTP avec un code de confirmation
-      x-required-role: admin
+      - Me
+      operationId: activateTotp
+      summary: Activate TOTP with a confirmation code
+      description: |
+        Role: admin. Promotes the pending secret when the code is valid. 409 if no enrollment is in progress. Unknown fields return 422.
       requestBody:
         required: true
         content:
@@ -1788,39 +1935,45 @@ paths:
               $ref: '#/components/schemas/TotpActivation'
       responses:
         '204':
-          description: TOTP activé
+          description: TOTP activated
+        '400':
+          description: Body is not a JSON object
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
         '401':
-          description: Non authentifié ou code invalide
+          description: Bearer token required or invalid TOTP code
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '403':
-          description: Réservé aux admins
+          description: Admin role required
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '409':
-          description: Aucun enrôlement en cours
+          description: No TOTP enrollment in progress
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '415':
-          description: Content-Type incorrect
+          description: Content-Type is not application/json
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '422':
-          description: Validation échouée
+          description: Validation failed or unknown fields
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '503':
-          description: Configuration TOTP indisponible
+          description: TOTP configuration unavailable
           content:
             application/json:
               schema:
@@ -1828,12 +1981,14 @@ paths:
   /api/v1/moi/suivis:
     get:
       tags:
-      - Espace personnel
-      summary: Liste de mes suivis avec résumé film
-      x-required-role: authenticated
+      - Me
+      operationId: listMyTrackings
+      summary: List the caller's trackings with film summary
+      description: |
+        Role: user. Skips orphan suivis whose film no longer exists.
       responses:
         '200':
-          description: OK
+          description: Tracking list
           content:
             application/json:
               schema:
@@ -1846,7 +2001,7 @@ paths:
                     items:
                       $ref: '#/components/schemas/MoiSuiviItem'
         '401':
-          description: Non authentifié
+          description: Bearer token required
           content:
             application/json:
               schema:
@@ -1854,18 +2009,20 @@ paths:
   /api/v1/moi/statistiques:
     get:
       tags:
-      - Espace personnel
-      summary: Statistiques personnelles de suivi
-      x-required-role: authenticated
+      - Me
+      operationId: getMyStatistics
+      summary: Personal tracking statistics
+      description: |
+        Role: user. Based on films marked vu=true for the caller.
       responses:
         '200':
-          description: OK
+          description: Personal statistics
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/MoiStatistiques'
         '401':
-          description: Non authentifié
+          description: Bearer token required
           content:
             application/json:
               schema:
@@ -1873,9 +2030,11 @@ paths:
   /api/v1/moi/mot-de-passe:
     post:
       tags:
-      - Espace personnel
-      summary: Changer mon mot de passe (révoke les autres sessions)
-      x-required-role: authenticated
+      - Me
+      operationId: changeMyPassword
+      summary: Change password and revoke other sessions
+      description: |
+        Role: user. Wrong current password returns 401. On success, all other sessions of this account are revoked; the current session remains. Unknown fields return 422.
       requestBody:
         required: true
         content:
@@ -1884,21 +2043,27 @@ paths:
               $ref: '#/components/schemas/MotDePasseChange'
       responses:
         '204':
-          description: Mot de passe mis à jour
+          description: Password updated
+        '400':
+          description: Body is not a JSON object
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
         '401':
-          description: Non authentifié ou ancien mot de passe incorrect
+          description: Bearer token required or wrong current password
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '415':
-          description: Content-Type incorrect
+          description: Content-Type is not application/json
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '422':
-          description: Validation échouée
+          description: Validation failed or unknown fields
           content:
             application/json:
               schema:
@@ -1906,18 +2071,20 @@ paths:
   /api/v1/moi/export:
     get:
       tags:
-      - Espace personnel
-      summary: Export RGPD (profil sans secret + suivis)
-      x-required-role: authenticated
+      - Me
+      operationId: exportMyData
+      summary: GDPR export (profile without secrets + trackings)
+      description: |
+        Role: user. Returns utilisateur plus suivis summaries.
       responses:
         '200':
-          description: OK
+          description: Personal data export
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/MoiExport'
         '401':
-          description: Non authentifié
+          description: Bearer token required
           content:
             application/json:
               schema:
@@ -1925,9 +2092,11 @@ paths:
   /api/v1/moi:
     delete:
       tags:
-      - Espace personnel
-      summary: Supprimer mon compte (suivis + sessions)
-      x-required-role: authenticated
+      - Me
+      operationId: deleteMyAccount
+      summary: Delete the caller's account, trackings, and sessions
+      description: |
+        Role: user. Requires current password. The last active admin cannot delete their account (409 CONFLICT). Unknown fields return 422.
       requestBody:
         required: true
         content:
@@ -1936,27 +2105,33 @@ paths:
               $ref: '#/components/schemas/CompteSuppression'
       responses:
         '204':
-          description: Compte supprimé
+          description: Account deleted
+        '400':
+          description: Body is not a JSON object
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
         '401':
-          description: Non authentifié ou mot de passe incorrect
+          description: Bearer token required or wrong password
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '409':
-          description: Dernier admin actif
+          description: Cannot delete the last active admin
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '415':
-          description: Content-Type incorrect
+          description: Content-Type is not application/json
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '422':
-          description: Validation échouée
+          description: Validation failed or unknown fields
           content:
             application/json:
               schema:
@@ -1965,8 +2140,10 @@ paths:
     get:
       tags:
       - TMDB
-      summary: Rechercher des films sur TMDB (pré-remplissage catalogue)
-      x-required-role: admin
+      operationId: searchTmdb
+      summary: Search TMDB movies for catalogue prefill
+      description: |
+        Role: admin. Requires q. Upstream failures return 503 TMDB_UNAVAILABLE.
       parameters:
       - name: q
         in: query
@@ -1983,7 +2160,7 @@ paths:
           maximum: 3000
       responses:
         '200':
-          description: Liste courte de résultats TMDB
+          description: Short TMDB result list
           content:
             application/json:
               schema:
@@ -1996,25 +2173,25 @@ paths:
                     items:
                       $ref: '#/components/schemas/TmdbSearchItem'
         '400':
-          description: Paramètres invalides
+          description: Invalid query parameters
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '401':
-          description: Non authentifié
+          description: Bearer token required
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '403':
-          description: Rôle insuffisant
+          description: Admin role required
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '503':
-          description: TMDB indisponible (réseau, timeout, token)
+          description: TMDB unavailable
           content:
             application/json:
               schema:
@@ -2023,8 +2200,10 @@ paths:
     get:
       tags:
       - TMDB
-      summary: Détail TMDB pour pré-remplir un film
-      x-required-role: admin
+      operationId: getTmdbFilm
+      summary: TMDB detail for catalogue prefill
+      description: |
+        Role: admin. tmdb_id < 1 returns 400. Missing movie returns 404. Upstream failures return 503.
       parameters:
       - name: tmdb_id
         in: path
@@ -2034,50 +2213,38 @@ paths:
           minimum: 1
       responses:
         '200':
-          description: Données de pré-remplissage
+          description: Prefill payload
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/TmdbFilmPrefill'
+        '400':
+          description: Invalid TMDB identifier
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
         '401':
-          description: Non authentifié
+          description: Bearer token required
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '403':
-          description: Rôle insuffisant
+          description: Admin role required
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '404':
-          description: Film TMDB introuvable
+          description: TMDB movie not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
         '503':
-          description: TMDB indisponible
+          description: TMDB unavailable
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erreur'
-  /health:
-    get:
-      summary: Vérifier le fonctionnement API + MongoDB
-      x-required-role: anonymous
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HealthStatus'
-        '503':
-          description: MongoDB indisponible (réponse dégradée, même schéma)
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HealthStatus'
-      security: []
