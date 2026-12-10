@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: RT0705 Vidéothèque — API REST multi-utilisateur
-  version: 2.0.0
+  version: 2.0.1
   description: |
     REST API for the shared film catalogue. Reachable only from the frontend VM
     (`10.11.14.77`); HTTPS with the lab CA, optional mTLS (`TLS_MTLS=1`, client
